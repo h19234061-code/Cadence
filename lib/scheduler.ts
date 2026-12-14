@@ -1,0 +1,1106 @@
+import type { GemName } from "./gems";
+
+export type DeadlineType = "QUIZ" | "EXAM" | "FINAL" | "PROJECT" | "ASSIGNMENT";
+export type TaskType = "STUDY" | "COLD_REVIEW" | "PROJECT" | "HW" | "FINALS_PREP";
+export type TaskStatus = "PENDING" | "COMPLETED" | "ROLLED_OVER";
+
+export const MAX_LEVELS_PER_DAY = 2;
+export const MAX_TASKS_PER_DAY = 3;
+export const MAX_ROLLOVER_PER_DAY = 2;
+
+export const LOOKBACK_DAYS: Record<DeadlineType, number> = {
+  QUIZ: 4,
+  EXAM: 7,
+  FINAL: 12,
+  PROJECT: 0, // Immediate start from today
+  ASSIGNMENT: 2,
+};
+
+export interface DeadlineInput {
+  id: string;
+  course_id: string;
+  title: string;
+  type: DeadlineType;
+  due_date: string;
+  recommended_gem?: GemName;
+  notes_text?: string | null;
+}
+
+export interface WeaknessLogInput {
+  id?: string;
+  course_id: string;
+  deadline_id?: string | null;
+  concept: string;
+  mistake_explanation?: string;
+  memory_hook?: string;
+  resolved?: boolean;
+}
+
+export interface StudyTask {
+  id: string;
+  deadline_id: string | null;
+  course_id: string;
+  scheduled_date: string; // YYYY-MM-DD
+  stage_name: string;
+  task_type: TaskType;
+  duration_mins: number;
+  priority: number; // 1 (highest) to 5 (lowest)
+  status: TaskStatus;
+  evening_focus: string | null;
+  cold_review_prompt: string | null;
+  recommended_gem: GemName;
+  level_target: number | null;
+  level_units: number;
+  is_manual_override: boolean;
+  rolled_over_from: string | null;
+  due_date: string | null; // YYYY-MM-DD of linked deadline
+  is_finals_recall?: boolean;
+}
+
+export interface ScheduleWarning {
+  deadline_id: string;
+  deadline_title: string;
+  code: "TIGHT_SCHEDULE_WARNING" | "LEVEL_CAP_WARNING" | "ROLLOVER_WARNING";
+  message: string;
+  scheduled_date?: string;
+}
+
+export interface ScheduleEngineOptions {
+  today?: string;
+  timeZone?: string;
+  weaknessLogs?: WeaknessLogInput[];
+  existingTasks?: StudyTask[];
+  deadlines?: DeadlineInput[];
+  idFactory?: () => string;
+}
+
+export interface ScheduleResult {
+  tasks: StudyTask[];
+  warnings: ScheduleWarning[];
+}
+
+export interface RolloverResult {
+  tasks: StudyTask[];
+  rolledOverCount: number;
+  placedCount: number;
+  warnings: ScheduleWarning[];
+}
+
+export interface RescheduleResult {
+  tasks: StudyTask[];
+  preservedCount: number;
+  removedCount: number;
+  generatedCount: number;
+  warnings: ScheduleWarning[];
+}
+
+const EVENING_TASK_TYPES: ReadonlySet<TaskType> = new Set([
+  "STUDY",
+  "PROJECT",
+  "HW",
+  "FINALS_PREP",
+]);
+
+const ASSESSMENT_TYPES: ReadonlySet<DeadlineType> = new Set(["QUIZ", "EXAM", "FINAL"]);
+
+const DRILL_ROTATION = [
+  "Non-Repetitive Drills: Speed Sprint & Mixed Problems",
+  "Non-Repetitive Drills: Feynman Teach-Back & Edge Cases",
+  "Non-Repetitive Drills: Weakness Recovery & Transfer Sets",
+  "Non-Repetitive Drills: Timed Mini-Section Synthesis",
+] as const;
+
+const PROJECT_MILESTONES = [
+  "Scope, Rubric & Architecture Breakdown",
+  "Core Draft / Module Implementation",
+  "Edge Cases, Debugging & Integration Review",
+  "Final Polish, Citations & Submission Check",
+] as const;
+
+function defaultIdFactory(prefix = "task"): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
+/**
+ * Converts a Date or ISO timestamp into a local calendar date string (YYYY-MM-DD).
+ * Pure YYYY-MM-DD strings are returned unchanged.
+ */
+export function toCalendarDate(input: Date | string, timeZone?: string): string {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+    return input.trim();
+  }
+
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid date value: ${String(input)}`);
+  }
+
+  if (timeZone) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function parseUtcMidnight(dateStr: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) {
+    throw new Error(`Expected YYYY-MM-DD calendar date, received "${dateStr}"`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return Date.UTC(year, month - 1, day);
+}
+
+/**
+ * Adds a signed integer number of calendar days to a YYYY-MM-DD string.
+ */
+export function addDays(dateStr: string, days: number): string {
+  const utc = parseUtcMidnight(dateStr);
+  const next = new Date(utc + days * 86_400_000);
+  const year = next.getUTCFullYear();
+  const month = String(next.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(next.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Returns (toDateStr - fromDateStr) in integer calendar days.
+ */
+export function diffDays(fromDateStr: string, toDateStr: string): number {
+  return Math.round((parseUtcMidnight(toDateStr) - parseUtcMidnight(fromDateStr)) / 86_400_000);
+}
+
+export function maxDate(a: string, b: string): string {
+  return diffDays(a, b) >= 0 ? b : a;
+}
+
+export function minDate(a: string, b: string): string {
+  return diffDays(a, b) <= 0 ? b : a;
+}
+
+export function isEveningTask(task: Pick<StudyTask, "task_type" | "status">): boolean {
+  return task.status !== "ROLLED_OVER" && EVENING_TASK_TYPES.has(task.task_type);
+}
+
+/**
+ * Computes how many daily progression mastery levels a task consumes toward the 2-level/day cap.
+ */
+export function getTaskLevelUnits(task: Pick<StudyTask, "task_type" | "stage_name" | "level_target" | "level_units" | "is_finals_recall">): number {
+  if (typeof task.level_units === "number" && Number.isFinite(task.level_units)) {
+    return Math.max(0, task.level_units);
+  }
+  if (task.is_finals_recall) return 0;
+  if (task.task_type !== "STUDY" && task.task_type !== "FINALS_PREP") return 0;
+
+  const stage = task.stage_name.toLowerCase();
+  if (
+    stage.includes("boss recall") ||
+    stage.includes("non-repetitive drills") ||
+    stage.startsWith("final practice test")
+  ) {
+    return 0;
+  }
+  if (stage.includes("levels 1 & 2") || stage.includes("levels 1&2") || stage.includes("levels 3 & 4")) {
+    return 2;
+  }
+  if (stage.includes("level 3") || stage.includes("level 4") || stage.includes("level 5")) {
+    return 1;
+  }
+  if (task.level_target === 2) return 2;
+  if (task.level_target && task.level_target >= 3 && task.level_target <= 5) return 1;
+  return 0;
+}
+
+/**
+ * Computes the Smart Start Window date for a deadline based on Section 3.1.
+ */
+export function computeStartDay(type: DeadlineType, dueDay: string, today: string): string {
+  if (type === "PROJECT") {
+    return today;
+  }
+  const lookback = LOOKBACK_DAYS[type];
+  return maxDate(today, addDays(dueDay, -lookback));
+}
+
+function computePriority(type: DeadlineType, daysUntilDue: number, isRecall = false): number {
+  if (isRecall) return 3;
+  if (type === "FINAL") return daysUntilDue <= 4 ? 1 : 2;
+  if (type === "EXAM") return daysUntilDue <= 3 ? 1 : 2;
+  if (type === "QUIZ") return daysUntilDue <= 2 ? 1 : 2;
+  if (type === "PROJECT") return daysUntilDue <= 2 ? 2 : 3;
+  return daysUntilDue <= 1 ? 3 : 4;
+}
+
+function buildWeaknessPrompt(
+  deadline: DeadlineInput,
+  weaknessLogs: WeaknessLogInput[],
+  horizonLabel: "14-Day" | "30-Day"
+): string {
+  const relevant = weaknessLogs.filter(
+    (log) =>
+      !log.resolved &&
+      (log.deadline_id === deadline.id || log.course_id === deadline.course_id)
+  );
+  const concepts = Array.from(new Set(relevant.map((r) => r.concept))).slice(0, 4);
+
+  if (horizonLabel === "14-Day") {
+    if (concepts.length > 0) {
+      return `14-Day Boss Recall for ${deadline.title}: Cold recall targeting weak spots (${concepts.join(", ")}). Solve without notes first.`;
+    }
+    return `14-Day Boss Recall for ${deadline.title}: Mixed active-recall problems from memory to lock in retention.`;
+  }
+
+  if (concepts.length > 0) {
+    return `30-Day Boss Recall for ${deadline.title}: Long-term cumulative finals synthesis combining ${concepts.join(", ")} with cross-topic problems.`;
+  }
+  return `30-Day Boss Recall for ${deadline.title}: Long-term retention and cross-topic synthesis for cumulative finals readiness.`;
+}
+
+function buildAssessmentTasks(
+  deadline: DeadlineInput,
+  today: string,
+  weaknessLogs: WeaknessLogInput[],
+  completedStages: Set<string>,
+  makeId: () => string
+): { tasks: StudyTask[]; warnings: ScheduleWarning[] } {
+  const dueDay = toCalendarDate(deadline.due_date);
+  const gem: GemName = deadline.recommended_gem ?? "Concept Explorer";
+  const taskType: TaskType = deadline.type === "FINAL" ? "FINALS_PREP" : "STUDY";
+  const daysUntilDue = diffDays(today, dueDay);
+  const warnings: ScheduleWarning[] = [];
+  const tasks: StudyTask[] = [];
+
+  if (daysUntilDue < 0) {
+    return { tasks, warnings };
+  }
+
+  const startDay = computeStartDay(deadline.type, dueDay, today);
+  const lastPrepDay = daysUntilDue > 0 ? addDays(dueDay, -1) : today;
+  const windowDays = Math.max(1, diffDays(startDay, lastPrepDay) + 1);
+
+  const stageSpecs: Array<{
+    dayOffset: number;
+    stage_name: string;
+    level_target: number;
+    level_units: number;
+    duration_mins: number;
+    evening_focus: string;
+    priorityBoost?: number;
+  }> = [];
+
+  if (windowDays === 1) {
+    stageSpecs.push({
+      dayOffset: 0,
+      stage_name: "Concept Overview + Levels 1 & 2 — Final Practice Test & Weakness Review",
+      level_target: 2,
+      level_units: 2,
+      duration_mins: 60,
+      evening_focus: "Compressed intro + high-yield weakness review (2-level daily cap enforced)",
+      priorityBoost: 1,
+    });
+    warnings.push({
+      deadline_id: deadline.id,
+      deadline_title: deadline.title,
+      code: "TIGHT_SCHEDULE_WARNING",
+      message: `${deadline.title} has only ${daysUntilDue} day(s) before due date; Levels 3–5 were compressed/deferred to respect the strict 2-level/day cap.`,
+      scheduled_date: startDay,
+    });
+  } else if (windowDays === 2) {
+    stageSpecs.push(
+      {
+        dayOffset: 0,
+        stage_name: "Concept Overview + Levels 1 & 2",
+        level_target: 2,
+        level_units: 2,
+        duration_mins: 50,
+        evening_focus: "Mental model, foundational rules & Level 1–2 checks",
+      },
+      {
+        dayOffset: 1,
+        stage_name: "Levels 3 & 4 — Final Practice Test & Weakness Review",
+        level_target: 4,
+        level_units: 2,
+        duration_mins: 60,
+        evening_focus: "Applied mechanics, edge cases & timed weakness review",
+        priorityBoost: 1,
+      }
+    );
+    warnings.push({
+      deadline_id: deadline.id,
+      deadline_title: deadline.title,
+      code: "TIGHT_SCHEDULE_WARNING",
+      message: `${deadline.title} spans 2 prep days; capped at 2 levels/day (Levels 1–4 + Final Review) without cramming Level 5 onto Day 2.`,
+      scheduled_date: addDays(startDay, 1),
+    });
+  } else if (windowDays === 3) {
+    stageSpecs.push(
+      {
+        dayOffset: 0,
+        stage_name: "Concept Overview + Levels 1 & 2",
+        level_target: 2,
+        level_units: 2,
+        duration_mins: 50,
+        evening_focus: "Mental model, foundational vocabulary & Level 1–2 checks",
+      },
+      {
+        dayOffset: 1,
+        stage_name: "Levels 3 & 4",
+        level_target: 4,
+        level_units: 2,
+        duration_mins: 55,
+        evening_focus: "Multi-step mechanics, traps & edge cases",
+      },
+      {
+        dayOffset: 2,
+        stage_name: "Level 5 & Final Practice Test & Weakness Review",
+        level_target: 5,
+        level_units: 1,
+        duration_mins: 60,
+        evening_focus: "Boss synthesis + timed practice test targeting weakness logs",
+        priorityBoost: 1,
+      }
+    );
+  } else if (windowDays === 4) {
+    stageSpecs.push(
+      {
+        dayOffset: 0,
+        stage_name: "Concept Overview + Levels 1 & 2",
+        level_target: 2,
+        level_units: 2,
+        duration_mins: 45,
+        evening_focus: "Mental model, foundational rules & Level 1–2 mastery",
+      },
+      {
+        dayOffset: 1,
+        stage_name: "Level 3",
+        level_target: 3,
+        level_units: 1,
+        duration_mins: 45,
+        evening_focus: "Core applied mechanics and multi-step problems",
+      },
+      {
+        dayOffset: 2,
+        stage_name: "Level 4",
+        level_target: 4,
+        level_units: 1,
+        duration_mins: 45,
+        evening_focus: "Edge cases, synthesis traps & transfer problems",
+      },
+      {
+        dayOffset: 3,
+        stage_name: "Level 5 & Final Practice Test & Weakness Review",
+        level_target: 5,
+        level_units: 1,
+        duration_mins: 55,
+        evening_focus: "Boss synthesis + night-before timed practice test",
+        priorityBoost: 1,
+      }
+    );
+  } else {
+    // 5+ days: Full chronological ladder + Day 5+ non-repetitive drills + night-before review
+    stageSpecs.push(
+      {
+        dayOffset: 0,
+        stage_name: "Concept Overview + Levels 1 & 2",
+        level_target: 2,
+        level_units: 2,
+        duration_mins: 45,
+        evening_focus: "Mental model, foundational rules & Level 1–2 mastery",
+      },
+      {
+        dayOffset: 1,
+        stage_name: "Level 3",
+        level_target: 3,
+        level_units: 1,
+        duration_mins: 45,
+        evening_focus: "Core applied mechanics and multi-step problems",
+      },
+      {
+        dayOffset: 2,
+        stage_name: "Level 4",
+        level_target: 4,
+        level_units: 1,
+        duration_mins: 45,
+        evening_focus: "Edge cases, synthesis traps & transfer problems",
+      },
+      {
+        dayOffset: 3,
+        stage_name: "Level 5",
+        level_target: 5,
+        level_units: 1,
+        duration_mins: 50,
+        evening_focus: "Boss-tier mastery and multi-concept synthesis",
+      }
+    );
+
+    const drillDays = windowDays - 5;
+    for (let i = 0; i < drillDays; i += 1) {
+      const drillName = DRILL_ROTATION[i % DRILL_ROTATION.length];
+      stageSpecs.push({
+        dayOffset: 4 + i,
+        stage_name: `${drillName} (Day ${5 + i})`,
+        level_target: 5,
+        level_units: 0,
+        duration_mins: 45,
+        evening_focus: "Fresh non-repeating drills, speed sprints & weakness recovery",
+      });
+    }
+
+    stageSpecs.push({
+      dayOffset: windowDays - 1,
+      stage_name: "Final Practice Test & Weakness Review",
+      level_target: 5,
+      level_units: 0,
+      duration_mins: 55,
+      evening_focus: "Full-scope timed practice test targeting logged weaknesses; finish early for sleep",
+      priorityBoost: 1,
+    });
+  }
+
+  for (const spec of stageSpecs) {
+    if (completedStages.has(spec.stage_name)) {
+      continue;
+    }
+    const scheduledDate = addDays(startDay, spec.dayOffset);
+    const remaining = diffDays(scheduledDate, dueDay);
+    const basePriority = computePriority(deadline.type, remaining);
+    const priority = spec.priorityBoost ? Math.min(basePriority, spec.priorityBoost) : basePriority;
+
+    tasks.push({
+      id: makeId(),
+      deadline_id: deadline.id,
+      course_id: deadline.course_id,
+      scheduled_date: scheduledDate,
+      stage_name: spec.stage_name,
+      task_type: taskType,
+      duration_mins: spec.duration_mins,
+      priority,
+      status: "PENDING",
+      evening_focus: spec.evening_focus,
+      cold_review_prompt: null,
+      recommended_gem: gem,
+      level_target: spec.level_target,
+      level_units: spec.level_units,
+      is_manual_override: false,
+      rolled_over_from: null,
+      due_date: dueDay,
+      is_finals_recall: false,
+    });
+  }
+
+  // Cumulative Finals Protection: +14d and +30d Boss Recall tasks
+  const recall14Name = `14-Day Boss Recall: ${deadline.title}`;
+  const recall30Name = `30-Day Boss Recall: ${deadline.title}`;
+
+  if (!completedStages.has(recall14Name)) {
+    const recall14Date = addDays(dueDay, 14);
+    if (diffDays(today, recall14Date) >= 0) {
+      tasks.push({
+        id: makeId(),
+        deadline_id: deadline.id,
+        course_id: deadline.course_id,
+        scheduled_date: recall14Date,
+        stage_name: recall14Name,
+        task_type: "FINALS_PREP",
+        duration_mins: 35,
+        priority: 3,
+        status: "PENDING",
+        evening_focus: "14-day cumulative retention check",
+        cold_review_prompt: buildWeaknessPrompt(deadline, weaknessLogs, "14-Day"),
+        recommended_gem: gem,
+        level_target: 5,
+        level_units: 0,
+        is_manual_override: false,
+        rolled_over_from: null,
+        due_date: recall14Date,
+        is_finals_recall: true,
+      });
+    }
+  }
+
+  if (!completedStages.has(recall30Name)) {
+    const recall30Date = addDays(dueDay, 30);
+    if (diffDays(today, recall30Date) >= 0) {
+      tasks.push({
+        id: makeId(),
+        deadline_id: deadline.id,
+        course_id: deadline.course_id,
+        scheduled_date: recall30Date,
+        stage_name: recall30Name,
+        task_type: "FINALS_PREP",
+        duration_mins: 40,
+        priority: 3,
+        status: "PENDING",
+        evening_focus: "30-day cumulative finals synthesis check",
+        cold_review_prompt: buildWeaknessPrompt(deadline, weaknessLogs, "30-Day"),
+        recommended_gem: gem,
+        level_target: 5,
+        level_units: 0,
+        is_manual_override: false,
+        rolled_over_from: null,
+        due_date: recall30Date,
+        is_finals_recall: true,
+      });
+    }
+  }
+
+  return { tasks, warnings };
+}
+
+function buildProjectOrAssignmentTasks(
+  deadline: DeadlineInput,
+  today: string,
+  completedStages: Set<string>,
+  makeId: () => string
+): StudyTask[] {
+  const dueDay = toCalendarDate(deadline.due_date);
+  const daysUntilDue = diffDays(today, dueDay);
+  if (daysUntilDue < 0) {
+    return [];
+  }
+
+  const startDay = computeStartDay(deadline.type, dueDay, today);
+  const endDay = daysUntilDue <= 1 ? dueDay : addDays(dueDay, -1);
+  const spanDays = Math.max(1, diffDays(startDay, endDay) + 1);
+
+  if (deadline.type === "ASSIGNMENT") {
+    const gem: GemName = deadline.recommended_gem ?? "Project & Assignment Architect";
+    const stageName = `Assignment Sprint: ${deadline.title}`;
+    if (completedStages.has(stageName)) return [];
+
+    return [
+      {
+        id: makeId(),
+        deadline_id: deadline.id,
+        course_id: deadline.course_id,
+        scheduled_date: startDay,
+        stage_name: stageName,
+        task_type: "HW",
+        duration_mins: 45,
+        priority: computePriority("ASSIGNMENT", daysUntilDue),
+        status: "PENDING",
+        evening_focus: "Problem set / homework completion",
+        cold_review_prompt: null,
+        recommended_gem: gem,
+        level_target: null,
+        level_units: 0,
+        is_manual_override: false,
+        rolled_over_from: null,
+        due_date: dueDay,
+        is_finals_recall: false,
+      },
+    ];
+  }
+
+  // PROJECT: immediate start from today distributed cleanly up to endDay
+  const gem: GemName = deadline.recommended_gem ?? "Project & Assignment Architect";
+  const milestoneCount = Math.min(PROJECT_MILESTONES.length, spanDays);
+  const tasks: StudyTask[] = [];
+
+  for (let i = 0; i < milestoneCount; i += 1) {
+    const offset =
+      milestoneCount === 1
+        ? 0
+        : Math.round((i * (spanDays - 1)) / (milestoneCount - 1));
+    const scheduledDate = addDays(startDay, offset);
+    const stageName = `${deadline.title}: ${PROJECT_MILESTONES[i]}`;
+    if (completedStages.has(stageName)) continue;
+
+    tasks.push({
+      id: makeId(),
+      deadline_id: deadline.id,
+      course_id: deadline.course_id,
+      scheduled_date: scheduledDate,
+      stage_name: stageName,
+      task_type: "PROJECT",
+      duration_mins: 50,
+      priority: computePriority("PROJECT", diffDays(scheduledDate, dueDay)),
+      status: "PENDING",
+      evening_focus: PROJECT_MILESTONES[i],
+      cold_review_prompt: null,
+      recommended_gem: gem,
+      level_target: i + 1,
+      level_units: 0,
+      is_manual_override: false,
+      rolled_over_from: null,
+      due_date: dueDay,
+      is_finals_recall: false,
+    });
+  }
+
+  return tasks;
+}
+
+/**
+ * Generates raw backward-scheduled tasks for a single deadline before cross-deadline daily cap balancing.
+ */
+export function generateDeadlineTasks(
+  deadline: DeadlineInput,
+  options: ScheduleEngineOptions = {}
+): { tasks: StudyTask[]; warnings: ScheduleWarning[] } {
+  const today = options.today
+    ? toCalendarDate(options.today, options.timeZone)
+    : toCalendarDate(new Date(), options.timeZone);
+  const makeId = options.idFactory ?? (() => defaultIdFactory("task"));
+  const weaknessLogs = options.weaknessLogs ?? [];
+
+  const completedStages = new Set(
+    (options.existingTasks ?? [])
+      .filter(
+        (t) =>
+          t.deadline_id === deadline.id &&
+          (t.status === "COMPLETED" || t.is_manual_override)
+      )
+      .map((t) => t.stage_name)
+  );
+
+  if (ASSESSMENT_TYPES.has(deadline.type)) {
+    return buildAssessmentTasks(deadline, today, weaknessLogs, completedStages, makeId);
+  }
+
+  return {
+    tasks: buildProjectOrAssignmentTasks(deadline, today, completedStages, makeId),
+    warnings: [],
+  };
+}
+
+function compareTaskPriority(a: StudyTask, b: StudyTask): number {
+  if (a.priority !== b.priority) return a.priority - b.priority;
+  const dueA = a.due_date ?? "9999-12-31";
+  const dueB = b.due_date ?? "9999-12-31";
+  if (dueA !== dueB) return dueA.localeCompare(dueB);
+  const lvlA = a.level_target ?? 99;
+  const lvlB = b.level_target ?? 99;
+  if (lvlA !== lvlB) return lvlA - lvlB;
+  return a.scheduled_date.localeCompare(b.scheduled_date);
+}
+
+/**
+ * Enforces daily cognitive load invariants across all evening tasks:
+ * - MAX_TASKS_PER_DAY = 3 evening tasks per date
+ * - MAX_LEVELS_PER_DAY = 2 mastery progression levels per date
+ * - MAX_ROLLOVER_PER_DAY = 2 rolled-over tasks per date
+ * Preserves chronological stage order per deadline and shifts lower-priority overflow forward.
+ */
+export function rebalanceSchedule(
+  inputTasks: StudyTask[],
+  options: Pick<ScheduleEngineOptions, "today" | "timeZone" | "deadlines"> = {}
+): ScheduleResult {
+  const today = options.today
+    ? toCalendarDate(options.today, options.timeZone)
+    : toCalendarDate(new Date(), options.timeZone);
+  const deadlineMap = new Map((options.deadlines ?? []).map((d) => [d.id, d]));
+  const warnings: ScheduleWarning[] = [];
+
+  const nonEveningOrHistorical: StudyTask[] = [];
+  const pinnedEvening: StudyTask[] = [];
+  const mutableEvening: StudyTask[] = [];
+
+  for (const task of inputTasks) {
+    const normalized: StudyTask = {
+      ...task,
+      level_units: getTaskLevelUnits(task),
+    };
+    if (!isEveningTask(normalized)) {
+      nonEveningOrHistorical.push(normalized);
+    } else if (normalized.status === "COMPLETED" || normalized.is_manual_override) {
+      pinnedEvening.push(normalized);
+    } else {
+      mutableEvening.push(normalized);
+    }
+  }
+
+  interface DayLoad {
+    taskCount: number;
+    levelUnits: number;
+    rolloverCount: number;
+  }
+
+  const dayLoads = new Map<string, DayLoad>();
+  const getLoad = (date: string): DayLoad => {
+    let load = dayLoads.get(date);
+    if (!load) {
+      load = { taskCount: 0, levelUnits: 0, rolloverCount: 0 };
+      dayLoads.set(date, load);
+    }
+    return load;
+  };
+
+  const addLoad = (date: string, task: StudyTask) => {
+    const load = getLoad(date);
+    load.taskCount += 1;
+    load.levelUnits += getTaskLevelUnits(task);
+    if (task.rolled_over_from) {
+      load.rolloverCount += 1;
+    }
+  };
+
+  for (const pinned of pinnedEvening) {
+    addLoad(pinned.scheduled_date, pinned);
+  }
+
+  const canPlace = (date: string, task: StudyTask): boolean => {
+    const load = getLoad(date);
+    if (load.taskCount + 1 > MAX_TASKS_PER_DAY) return false;
+    const units = getTaskLevelUnits(task);
+    if (units > 0 && load.levelUnits + units > MAX_LEVELS_PER_DAY) return false;
+    if (task.rolled_over_from && load.rolloverCount + 1 > MAX_ROLLOVER_PER_DAY) return false;
+    return true;
+  };
+
+  // Track earliest allowed date per deadline so shifted stages never invert chronological order
+  const minDateByDeadline = new Map<string, string>();
+  for (const pinned of pinnedEvening) {
+    if (pinned.deadline_id && !pinned.is_finals_recall) {
+      const prev = minDateByDeadline.get(pinned.deadline_id);
+      if (!prev || diffDays(prev, pinned.scheduled_date) > 0) {
+        minDateByDeadline.set(pinned.deadline_id, pinned.scheduled_date);
+      }
+    }
+  }
+
+  // Group tasks so each deadline's chronological stages stay together while
+  // higher-priority deadlines always claim slots before lower-priority tasks/overflow.
+  const groupKeyMap = new Map<string, { minPriority: number; dueDate: string }>();
+  const getGroupId = (task: StudyTask): string =>
+    task.deadline_id ? `${task.deadline_id}:${task.is_finals_recall ? "recall" : "prep"}` : `solo:${task.id}`;
+
+  for (const task of mutableEvening) {
+    const gid = getGroupId(task);
+    const due = task.due_date ?? "9999-12-31";
+    const existing = groupKeyMap.get(gid);
+    if (!existing) {
+      groupKeyMap.set(gid, { minPriority: task.priority, dueDate: due });
+    } else {
+      existing.minPriority = Math.min(existing.minPriority, task.priority);
+      if (due < existing.dueDate) existing.dueDate = due;
+    }
+  }
+
+  const ordered = [...mutableEvening].sort((a, b) => {
+    const gidA = getGroupId(a);
+    const gidB = getGroupId(b);
+    if (gidA !== gidB) {
+      const keyA = groupKeyMap.get(gidA)!;
+      const keyB = groupKeyMap.get(gidB)!;
+      if (keyA.minPriority !== keyB.minPriority) return keyA.minPriority - keyB.minPriority;
+      if (keyA.dueDate !== keyB.dueDate) return keyA.dueDate.localeCompare(keyB.dueDate);
+      return gidA.localeCompare(gidB);
+    }
+    const dateCmp = a.scheduled_date.localeCompare(b.scheduled_date);
+    if (dateCmp !== 0) return dateCmp;
+    return (a.level_target ?? 99) - (b.level_target ?? 99);
+  });
+
+  const placed: StudyTask[] = [];
+
+  for (const task of ordered) {
+    const deadline = task.deadline_id ? deadlineMap.get(task.deadline_id) : undefined;
+    const dueDay = task.due_date ?? (deadline ? toCalendarDate(deadline.due_date) : null);
+    const isPreExamBounded =
+      Boolean(dueDay) &&
+      !task.is_finals_recall &&
+      (deadline ? ASSESSMENT_TYPES.has(deadline.type) : task.task_type === "STUDY");
+
+    const maxAllowedDate =
+      isPreExamBounded && dueDay && diffDays(today, dueDay) > 0
+        ? addDays(dueDay, -1)
+        : null;
+
+    let candidateDate = maxDate(task.scheduled_date, today);
+    if (task.deadline_id && !task.is_finals_recall) {
+      const floorDate = minDateByDeadline.get(task.deadline_id);
+      if (floorDate) {
+        candidateDate = maxDate(candidateDate, floorDate);
+      }
+    }
+
+    let placedTask: StudyTask | null = null;
+    const maxLookahead = maxAllowedDate
+      ? Math.max(0, diffDays(candidateDate, maxAllowedDate))
+      : 90;
+
+    for (let offset = 0; offset <= maxLookahead; offset += 1) {
+      const tryDate = addDays(candidateDate, offset);
+      if (canPlace(tryDate, task)) {
+        placedTask = { ...task, scheduled_date: tryDate };
+        addLoad(tryDate, placedTask);
+        break;
+      }
+    }
+
+    // If forward days up to dueDay - 1 are full for a pre-exam task, search backward down to today
+    if (!placedTask && maxAllowedDate) {
+      const searchStart = minDate(candidateDate, maxAllowedDate);
+      const backDays = Math.max(0, diffDays(today, searchStart));
+      for (let back = 1; back <= backDays; back += 1) {
+        const tryDate = addDays(searchStart, -back);
+        const floorDate = task.deadline_id ? minDateByDeadline.get(task.deadline_id) : undefined;
+        if (floorDate && diffDays(floorDate, tryDate) < 0) {
+          break;
+        }
+        if (canPlace(tryDate, task)) {
+          placedTask = { ...task, scheduled_date: tryDate };
+          addLoad(tryDate, placedTask);
+          break;
+        }
+      }
+    }
+
+    if (placedTask) {
+      placed.push(placedTask);
+      if (placedTask.deadline_id && !placedTask.is_finals_recall) {
+        minDateByDeadline.set(placedTask.deadline_id, placedTask.scheduled_date);
+      }
+    } else {
+      const fallbackTitle = deadline?.title ?? task.stage_name;
+      warnings.push({
+        deadline_id: task.deadline_id ?? task.id,
+        deadline_title: fallbackTitle,
+        code: "TIGHT_SCHEDULE_WARNING",
+        message: `Tight Schedule Warning: Could not place "${task.stage_name}" before ${maxAllowedDate ?? dueDay ?? "deadline"} without violating daily caps (max ${MAX_TASKS_PER_DAY} evening tasks / ${MAX_LEVELS_PER_DAY} levels per day).`,
+        scheduled_date: maxAllowedDate ?? candidateDate,
+      });
+    }
+  }
+
+  const allTasks = [...nonEveningOrHistorical, ...pinnedEvening, ...placed].sort((a, b) => {
+    const dateCmp = a.scheduled_date.localeCompare(b.scheduled_date);
+    if (dateCmp !== 0) return dateCmp;
+    return compareTaskPriority(a, b);
+  });
+
+  return { tasks: allTasks, warnings };
+}
+
+/**
+ * Generates and balances a full schedule across all provided deadlines while preserving
+ * existing completed, rolled-over, or manually overridden tasks.
+ */
+export function buildScheduleForDeadlines(
+  deadlines: DeadlineInput[],
+  options: ScheduleEngineOptions = {}
+): ScheduleResult {
+  const today = options.today
+    ? toCalendarDate(options.today, options.timeZone)
+    : toCalendarDate(new Date(), options.timeZone);
+  const existing = options.existingTasks ?? [];
+
+  const preservedTasks = existing.filter(
+    (t) =>
+      t.status === "COMPLETED" ||
+      t.status === "ROLLED_OVER" ||
+      t.is_manual_override ||
+      t.task_type === "COLD_REVIEW"
+  );
+
+  const generatedTasks: StudyTask[] = [];
+  const warnings: ScheduleWarning[] = [];
+
+  const sortedDeadlines = [...deadlines].sort((a, b) =>
+    toCalendarDate(a.due_date).localeCompare(toCalendarDate(b.due_date))
+  );
+
+  for (const deadline of sortedDeadlines) {
+    const result = generateDeadlineTasks(deadline, {
+      ...options,
+      today,
+      existingTasks: preservedTasks,
+    });
+    generatedTasks.push(...result.tasks);
+    warnings.push(...result.warnings);
+  }
+
+  const balanced = rebalanceSchedule([...preservedTasks, ...generatedTasks], {
+    today,
+    timeZone: options.timeZone,
+    deadlines,
+  });
+
+  return {
+    tasks: balanced.tasks,
+    warnings: [...warnings, ...balanced.warnings],
+  };
+}
+
+/**
+ * Runs the Missed Day / Rollover pass for incomplete PENDING tasks scheduled prior to `today`.
+ * Marks missed tasks as `ROLLED_OVER` (preserving history) and materializes new `PENDING` tasks
+ * starting on `today` with `rolled_over_from`, strictly enforcing:
+ * - MAX_ROLLOVER_PER_DAY = 2
+ * - MAX_TASKS_PER_DAY = 3
+ * - MAX_LEVELS_PER_DAY = 2
+ */
+export function rolloverMissedTasks(
+  tasks: StudyTask[],
+  options: ScheduleEngineOptions = {}
+): RolloverResult {
+  const today = options.today
+    ? toCalendarDate(options.today, options.timeZone)
+    : toCalendarDate(new Date(), options.timeZone);
+  const makeId = options.idFactory ?? (() => defaultIdFactory("rollover"));
+  const deadlineMap = new Map((options.deadlines ?? []).map((d) => [d.id, d]));
+
+  const missed: StudyTask[] = [];
+  const unaffected: StudyTask[] = [];
+
+  for (const task of tasks) {
+    if (
+      task.status === "PENDING" &&
+      isEveningTask(task) &&
+      diffDays(task.scheduled_date, today) > 0
+    ) {
+      missed.push(task);
+    } else {
+      unaffected.push({ ...task, level_units: getTaskLevelUnits(task) });
+    }
+  }
+
+  if (missed.length === 0) {
+    return {
+      tasks: unaffected,
+      rolledOverCount: 0,
+      placedCount: 0,
+      warnings: [],
+    };
+  }
+
+  const historicalRolled: StudyTask[] = missed.map((t) => ({
+    ...t,
+    status: "ROLLED_OVER",
+    level_units: getTaskLevelUnits(t),
+  }));
+
+  const rematerialized: StudyTask[] = [...missed]
+    .sort(compareTaskPriority)
+    .map((t) => ({
+      ...t,
+      id: makeId(),
+      scheduled_date: today,
+      status: "PENDING",
+      is_manual_override: false,
+      rolled_over_from: t.scheduled_date,
+      level_units: getTaskLevelUnits(t),
+    }));
+
+  const balanced = rebalanceSchedule([...unaffected, ...rematerialized], {
+    today,
+    timeZone: options.timeZone,
+    deadlines: options.deadlines,
+  });
+
+  const placedIds = new Set(balanced.tasks.map((t) => t.id));
+  const placedCount = rematerialized.filter((t) => placedIds.has(t.id)).length;
+  const warnings = [...balanced.warnings];
+
+  for (const item of rematerialized) {
+    if (!placedIds.has(item.id)) {
+      const dl = item.deadline_id ? deadlineMap.get(item.deadline_id) : undefined;
+      warnings.push({
+        deadline_id: item.deadline_id ?? item.id,
+        deadline_title: dl?.title ?? item.stage_name,
+        code: "ROLLOVER_WARNING",
+        message: `Missed task "${item.stage_name}" from ${item.rolled_over_from} could not be re-scheduled before its deadline under the ${MAX_ROLLOVER_PER_DAY}/day rollover and ${MAX_TASKS_PER_DAY}/day task caps.`,
+        scheduled_date: today,
+      });
+    }
+  }
+
+  return {
+    tasks: [...historicalRolled, ...balanced.tasks].sort((a, b) =>
+      a.scheduled_date.localeCompare(b.scheduled_date)
+    ),
+    rolledOverCount: historicalRolled.length,
+    placedCount,
+    warnings,
+  };
+}
+
+/**
+ * Rebuilds unpushed mutable PENDING tasks when a deadline's due_date, type, or title changes,
+ * preserving COMPLETED, ROLLED_OVER, and manually overridden tasks, and updating 14d/30d Boss Recall tasks.
+ */
+export function rescheduleDeadline(
+  previousDeadline: DeadlineInput,
+  updatedDeadline: DeadlineInput,
+  allTasks: StudyTask[],
+  options: ScheduleEngineOptions = {}
+): RescheduleResult {
+  const today = options.today
+    ? toCalendarDate(options.today, options.timeZone)
+    : toCalendarDate(new Date(), options.timeZone);
+
+  const changed =
+    toCalendarDate(previousDeadline.due_date) !== toCalendarDate(updatedDeadline.due_date) ||
+    previousDeadline.type !== updatedDeadline.type ||
+    previousDeadline.title !== updatedDeadline.title ||
+    previousDeadline.recommended_gem !== updatedDeadline.recommended_gem;
+
+  if (!changed) {
+    return {
+      tasks: allTasks,
+      preservedCount: allTasks.length,
+      removedCount: 0,
+      generatedCount: 0,
+      warnings: [],
+    };
+  }
+
+  const keptTasks: StudyTask[] = [];
+  let removedCount = 0;
+
+  for (const task of allTasks) {
+    const belongsToDeadline = task.deadline_id === updatedDeadline.id;
+    const isMutablePending =
+      belongsToDeadline && task.status === "PENDING" && !task.is_manual_override;
+
+    if (isMutablePending) {
+      removedCount += 1;
+    } else {
+      keptTasks.push(task);
+    }
+  }
+
+  const generated = generateDeadlineTasks(updatedDeadline, {
+    ...options,
+    today,
+    existingTasks: keptTasks,
+  });
+
+  const mergedDeadlines = options.deadlines
+    ? options.deadlines.map((d) => (d.id === updatedDeadline.id ? updatedDeadline : d))
+    : [updatedDeadline];
+
+  const balanced = rebalanceSchedule([...keptTasks, ...generated.tasks], {
+    today,
+    timeZone: options.timeZone,
+    deadlines: mergedDeadlines,
+  });
+
+  return {
+    tasks: balanced.tasks,
+    preservedCount: keptTasks.length,
+    removedCount,
+    generatedCount: generated.tasks.length,
+    warnings: [...generated.warnings, ...balanced.warnings],
+  };
+}
