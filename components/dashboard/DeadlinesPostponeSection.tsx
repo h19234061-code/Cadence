@@ -29,11 +29,11 @@ interface DeadlinesPostponeSectionProps {
 }
 
 const DEADLINE_TYPE_STYLE: Record<DeadlineType, string> = {
-  QUIZ: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
-  EXAM: "border-violet-500/30 bg-violet-500/10 text-violet-300",
-  FINAL: "border-rose-500/30 bg-rose-500/10 text-rose-300",
-  PROJECT: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  ASSIGNMENT: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  QUIZ: "border-[#27272A] bg-[#111114] text-zinc-300",
+  EXAM: "border-[#27272A] bg-[#111114] text-zinc-300",
+  FINAL: "border-[#27272A] bg-[#111114] text-zinc-300",
+  PROJECT: "border-[#27272A] bg-[#111114] text-zinc-300",
+  ASSIGNMENT: "border-[#27272A] bg-[#111114] text-zinc-300",
 };
 
 export function DeadlinesPostponeSection({
@@ -107,16 +107,16 @@ export function DeadlinesPostponeSection({
     <div className="space-y-6">
       {/* TBD / Unscheduled Holding Queue */}
       {tbdDeadlines.length > 0 ? (
-        <section className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] p-5">
+        <section className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
           <div className="mb-4 flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/15 text-amber-300">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272A] bg-[#09090B] text-zinc-300">
               <Clock className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-semibold text-white">
+              <h2 className="text-sm font-medium text-white">
                 TBD / Unscheduled Queue ({tbdDeadlines.length})
               </h2>
-              <p className="text-xs text-zinc-300">
+              <p className="text-xs text-zinc-400">
                 Tests or assignments without a due date yet. Assign a date below to auto-build your backward Levels 1–5 plan.
               </p>
             </div>
@@ -131,7 +131,7 @@ export function DeadlinesPostponeSection({
               return (
                 <div
                   key={dl.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-500/25 bg-[#090d16] p-4"
+                  className="flex flex-col justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-4"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -151,7 +151,7 @@ export function DeadlinesPostponeSection({
                           disabled={isBusy}
                           title="Delete deadline"
                           onClick={() => void onDeleteDeadline(dl)}
-                          className="rounded-lg border border-white/10 p-1 text-zinc-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
+                          className="rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -160,7 +160,7 @@ export function DeadlinesPostponeSection({
                     <h3 className="mt-2 text-sm font-semibold text-white">{dl.title}</h3>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[#27272A] pt-3">
                     <input
                       type="date"
                       value={pickedDate}
@@ -169,13 +169,13 @@ export function DeadlinesPostponeSection({
                       onChange={(e) =>
                         setTbdDates((prev) => ({ ...prev, [dl.id]: e.target.value }))
                       }
-                      className="flex-1 rounded-lg border border-white/15 bg-[#07090e] px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-amber-400"
+                      className="flex-1 rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-zinc-400"
                     />
                     <button
                       type="button"
                       disabled={isBusy || !pickedDate}
                       onClick={() => void onScheduleTbdDeadline(dl, pickedDate)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
                     >
                       {postponingId === dl.id ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -191,14 +191,14 @@ export function DeadlinesPostponeSection({
       ) : null}
 
       {/* Scheduled Deadlines & Postpone Exam */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-5">
+      <section className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272A] bg-[#09090B] text-zinc-300">
               <CalendarClock className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-semibold text-white">
+              <h2 className="text-sm font-medium text-white">
                 Deadlines &amp; Postpone Exam
               </h2>
               <p className="text-xs text-zinc-400">
@@ -210,9 +210,9 @@ export function DeadlinesPostponeSection({
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08]"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B]"
           >
-            <Plus className="h-3.5 w-3.5 text-cyan-300" />
+            <Plus className="h-3.5 w-3.5 text-zinc-400" />
             Add Deadline
           </button>
         </div>

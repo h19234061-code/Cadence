@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Cadence — Automated Study Planner & 5-Level AI Mastery",
+  title: "Cadence — Study Planner & AI Mastery",
   description:
     "Backward study scheduling, cognitive load caps, spaced recall, and 6 specialized Gemini AI Mastery Gems.",
 };
@@ -26,7 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#07090e] text-zinc-100">
+      <body className="min-h-full bg-[#09090B] text-zinc-100">
         <AuthProvider>
           <AppShell>{children}</AppShell>
         </AuthProvider>

@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
-  Sparkles,
+  Zap,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
@@ -523,9 +523,9 @@ function TutorWorkspaceInner() {
                       : "border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
                   }`}
                 >
-                  <Sparkles
+                  <Zap
                     className={`h-3.5 w-3.5 shrink-0 ${
-                      active ? "text-cyan-300" : "text-zinc-500"
+                      active ? "text-zinc-200" : "text-zinc-500"
                     }`}
                   />
                   <span className="whitespace-nowrap lg:truncate">{gem.name}</span>
@@ -704,7 +704,7 @@ function TutorWorkspaceInner() {
               </div>
             ) : messages.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.015] p-5 text-center">
-                <Sparkles className="mx-auto h-6 w-6 text-cyan-300" />
+                <Zap className="mx-auto h-6 w-6 text-zinc-400" />
                 <p className="mt-2 text-sm font-medium text-white">
                   Start your {selectedGem.name} session
                 </p>

@@ -26,11 +26,11 @@ import {
 } from "@/lib/scheduler";
 
 const START_WINDOWS = [
-  { type: "QUIZ", window: "4 days before due date", badge: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300" },
-  { type: "EXAM", window: "7 days before due date", badge: "border-violet-500/30 bg-violet-500/10 text-violet-300" },
-  { type: "FINAL", window: "12 days before due date", badge: "border-rose-500/30 bg-rose-500/10 text-rose-300" },
-  { type: "PROJECT", window: "Immediate start (today)", badge: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" },
-  { type: "ASSIGNMENT", window: "2 days before due date", badge: "border-amber-500/30 bg-amber-500/10 text-amber-300" },
+  { type: "QUIZ", window: "4 days before due date", badge: "border-[#27272A] bg-[#111114] text-zinc-300" },
+  { type: "EXAM", window: "7 days before due date", badge: "border-[#27272A] bg-[#111114] text-zinc-300" },
+  { type: "FINAL", window: "12 days before due date", badge: "border-[#27272A] bg-[#111114] text-zinc-300" },
+  { type: "PROJECT", window: "Immediate start (today)", badge: "border-[#27272A] bg-[#111114] text-zinc-300" },
+  { type: "ASSIGNMENT", window: "2 days before due date", badge: "border-[#27272A] bg-[#111114] text-zinc-300" },
 ];
 
 const LEVEL_STAGES = [
@@ -554,21 +554,21 @@ export default function DeadlinesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="border-b border-[#27272A] pb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
           Deadlines &amp; Backward Scheduler
         </h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Track quizzes, exams, finals, projects, and assignments with automatic backward progression and +14d / +30d Boss Recall.
+          Track quizzes, exams, finals, and assignments with backward progression and Boss Recall.
         </p>
       </div>
 
       <AuthStatusBanner />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/[0.08] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#27272A] bg-[#111114] p-5">
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-white">Google Calendar &amp; Classroom Integration</h2>
-          <p className="text-xs text-zinc-300">
+          <h2 className="text-sm font-medium text-white">Google Calendar &amp; Classroom Integration</h2>
+          <p className="text-xs text-zinc-400">
             Syncs dated events for the next 30 days plus undated Classroom coursework into your TBD Queue.
           </p>
         </div>
@@ -576,7 +576,7 @@ export default function DeadlinesPage() {
           type="button"
           disabled={syncingGoogle || !user}
           onClick={() => void handleSyncGoogleCalendar()}
-          className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
         >
           {syncingGoogle ? (
             <>

@@ -7,7 +7,6 @@ import {
   Loader2,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
@@ -396,21 +395,21 @@ export default function DailyDashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header & Missed Today / Rollover Action Bar */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      {/* Page Header & Action Bar */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#27272A] pb-6">
         <div>
-          <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-400">
+            <span className="rounded-md border border-[#27272A] bg-[#111114] px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-300">
               {todayLabel} ({today})
             </span>
-            <span>•</span>
-            <span>Cognitive Load Cap: 3 Evening Missions</span>
+            <span className="text-zinc-600">•</span>
+            <span>Cognitive Cap: 3 Evening Missions</span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Daily Dashboard
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Start with Morning Cold Review before tackling today&apos;s class-grouped Evening Study Missions.
+            Morning Cold Review followed by class-grouped Evening Study Missions.
           </p>
         </div>
 
@@ -420,13 +419,11 @@ export default function DailyDashboardPage() {
               type="button"
               disabled={seeding}
               onClick={() => void handleSeedSample()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-4 py-2.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50 sm:w-auto"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50 sm:w-auto"
             >
               {seeding ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
+              ) : null}
               Load Sample Study Week
             </button>
           ) : null}
@@ -435,19 +432,18 @@ export default function DailyDashboardPage() {
             type="button"
             disabled={!user || rollingOver || loadingData}
             onClick={() => void handleMissedTodayRollover()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-            title="Rolls uncompleted tasks forward at max 2 rolled-over tasks/day within MAX_TASKS_PER_DAY = 3"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#27272A] bg-[#111114] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            title="Rolls uncompleted tasks forward"
           >
             {rollingOver ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-3.5 w-3.5 text-zinc-400" />
             )}
             Missed Today / Rollover
           </button>
         </div>
       </div>
-
       <AuthStatusBanner />
 
       {/* Live Status / Warning / Error Banners */}
@@ -523,33 +519,33 @@ export default function DailyDashboardPage() {
             </div>
 
             <aside className="space-y-4">
-              <div className="rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-5">
+              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
                 <div className="mb-3 flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-emerald-400" />
-                  <h2 className="text-sm font-semibold text-white">Finals Boss Recall</h2>
+                  <ShieldAlert className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-medium text-white">Finals Boss Recall</h2>
                 </div>
                 <p className="text-xs leading-relaxed text-zinc-400">
                   Every Quiz, Exam, and Final automatically schedules{" "}
-                  <span className="font-mono text-zinc-200">+14d</span> and{" "}
-                  <span className="font-mono text-zinc-200">+30d</span> spaced-repetition recall
+                  <span className="font-mono tabular-nums text-zinc-200">+14d</span> and{" "}
+                  <span className="font-mono tabular-nums text-zinc-200">+30d</span> spaced recall
                   tasks targeting active weakness logs.
                 </p>
-                <div className="mt-4 space-y-2 border-t border-white/[0.06] pt-3 text-xs">
+                <div className="mt-4 space-y-2 border-t border-[#27272A] pt-3 text-xs">
                   <div className="flex items-center justify-between text-zinc-400">
                     <span>+14-Day Boss Recall</span>
-                    <span className="font-mono text-emerald-300">
+                    <span className="font-mono tabular-nums text-zinc-200">
                       {recallCounts.recall14} queued
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-zinc-400">
                     <span>+30-Day Boss Recall</span>
-                    <span className="font-mono text-emerald-300">
+                    <span className="font-mono tabular-nums text-zinc-200">
                       {recallCounts.recall30} queued
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-zinc-400">
                     <span>Active Weakness Logs</span>
-                    <span className="font-mono text-amber-300">
+                    <span className="font-mono tabular-nums text-zinc-200">
                       {activeWeaknessLogs.filter((w) => !w.resolved).length} open
                     </span>
                   </div>
@@ -566,7 +562,10 @@ export default function DailyDashboardPage() {
             tasks={activeTasks}
             today={today}
             postponingId={postponingId}
+            deletingId={null}
             onPostponeDeadline={handlePostponeDeadline}
+            onScheduleTbdDeadline={async () => {}}
+            onDeleteDeadline={async () => {}}
             onCreateDeadline={handleCreateDeadline}
           />
         </>
