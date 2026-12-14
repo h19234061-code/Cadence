@@ -31,6 +31,8 @@ export interface CourseRecord {
 
 export interface DeadlineRecord extends DeadlineInput {
   recommended_gem: GemName;
+  is_tbd?: boolean;
+  google_event_id?: string;
   created_at: string;
   updated_at: string;
 }
@@ -76,6 +78,16 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return cleaned;
 }
 
+function sortDeadlinesList(items: DeadlineRecord[]): DeadlineRecord[] {
+  return [...items].sort((a, b) => {
+    const aTbd = Boolean(a.is_tbd || !a.due_date);
+    const bTbd = Boolean(b.is_tbd || !b.due_date);
+    if (aTbd && !bTbd) return -1;
+    if (!aTbd && bTbd) return 1;
+    return (a.due_date || "").localeCompare(b.due_date || "");
+  });
+}
+
 /**
  * Loads all courses, deadlines, study tasks, and weakness logs for a Firebase user.
  */
@@ -94,7 +106,7 @@ export async function fetchDashboardSnapshot(uid: string): Promise<DashboardSnap
     id: d.id,
   }));
 
-  const deadlines = deadlinesSnap.docs.map((d) => ({
+  const rawDeadlines = deadlinesSnap.docs.map((d) => ({
     ...(d.data() as Omit<DeadlineRecord, "id">),
     id: d.id,
   }));
@@ -109,7 +121,7 @@ export async function fetchDashboardSnapshot(uid: string): Promise<DashboardSnap
     id: d.id,
   }));
 
-  deadlines.sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const deadlines = sortDeadlinesList(rawDeadlines);
   tasks.sort((a, b) => {
     const dateCmp = a.scheduled_date.localeCompare(b.scheduled_date);
     return dateCmp !== 0 ? dateCmp : a.priority - b.priority;
@@ -229,7 +241,7 @@ export async function createColdReviewTask(params: {
 }
 
 /**
- * Creates a course + deadline and generates its backward study schedule into Firestore.
+ * Creates a course + deadline (either dated with full backward schedule, or TBD without tasks yet).
  */
 export async function createDeadlineWithSchedule(params: {
   uid: string;
@@ -238,6 +250,8 @@ export async function createDeadlineWithSchedule(params: {
   deadlineTitle: string;
   deadlineType: DeadlineRecord["type"];
   dueDate: string;
+  isTbd?: boolean;
+  googleEventId?: string;
   recommendedGem: GemName;
   notesText?: string;
   existingDeadlines: DeadlineRecord[];
@@ -251,25 +265,21 @@ export async function createDeadlineWithSchedule(params: {
   const firestore = requireDb();
   const now = new Date().toISOString();
   const dlRef = doc(userCollection(firestore, params.uid, "deadlines"));
+  const isTbd = Boolean(params.isTbd || !params.dueDate);
 
   const newDeadline: DeadlineRecord = {
     id: dlRef.id,
     course_id: params.course.id,
     title: params.deadlineTitle,
     type: params.deadlineType,
-    due_date: params.dueDate,
+    due_date: isTbd ? "" : params.dueDate,
+    is_tbd: isTbd,
+    google_event_id: params.googleEventId,
     recommended_gem: params.recommendedGem,
     notes_text: params.notesText ?? null,
     created_at: now,
     updated_at: now,
   };
-
-  const allDeadlines = [...params.existingDeadlines, newDeadline];
-  const scheduled = buildScheduleForDeadlines(allDeadlines, {
-    today: params.today,
-    existingTasks: params.existingTasks,
-    weaknessLogs: params.weaknessLogs,
-  });
 
   const batch = writeBatch(firestore);
   if (params.isNewCourse) {
@@ -279,6 +289,20 @@ export async function createDeadlineWithSchedule(params: {
     );
   }
   batch.set(dlRef, stripUndefined(newDeadline as unknown as Record<string, unknown>));
+
+  if (isTbd) {
+    await batch.commit();
+    return { deadline: newDeadline, tasks: params.existingTasks };
+  }
+
+  const allDatedDeadlines = [...params.existingDeadlines, newDeadline].filter(
+    (d) => !d.is_tbd && Boolean(d.due_date)
+  );
+  const scheduled = buildScheduleForDeadlines(allDatedDeadlines, {
+    today: params.today,
+    existingTasks: params.existingTasks,
+    weaknessLogs: params.weaknessLogs,
+  });
 
   const previousIds = new Set(params.existingTasks.map((t) => t.id));
   const nextIds = new Set(scheduled.tasks.map((t) => t.id));
@@ -304,6 +328,74 @@ export async function createDeadlineWithSchedule(params: {
 
   await batch.commit();
   return { deadline: newDeadline, tasks: stampedTasks };
+}
+
+/**
+ * Assigns a concrete due date to a TBD deadline and builds its backward Levels 1-5 schedule.
+ */
+export async function scheduleTbdDeadline(params: {
+  uid: string;
+  deadline: DeadlineRecord;
+  newDueDate: string;
+  existingDeadlines: DeadlineRecord[];
+  existingTasks: StudyTaskRecord[];
+  weaknessLogs: WeaknessLogRecord[];
+  today: string;
+}): Promise<{
+  deadline: DeadlineRecord;
+  tasks: StudyTaskRecord[];
+}> {
+  const now = new Date().toISOString();
+  const updatedDeadline: DeadlineRecord = {
+    ...params.deadline,
+    due_date: params.newDueDate,
+    is_tbd: false,
+    updated_at: now,
+  };
+
+  const nextDatedDeadlines = params.existingDeadlines
+    .map((d) => (d.id === updatedDeadline.id ? updatedDeadline : d))
+    .filter((d) => !d.is_tbd && Boolean(d.due_date));
+
+  const scheduled = buildScheduleForDeadlines(nextDatedDeadlines, {
+    today: params.today,
+    existingTasks: params.existingTasks,
+    weaknessLogs: params.weaknessLogs,
+  });
+
+  const savedTasks = await syncScheduleChanges({
+    uid: params.uid,
+    previousTaskIds: params.existingTasks.map((t) => t.id),
+    nextTasks: scheduled.tasks,
+    updatedDeadline,
+  });
+
+  return { deadline: updatedDeadline, tasks: savedTasks };
+}
+
+/**
+ * Deletes a deadline and all of its associated study tasks from Cloud Firestore.
+ */
+export async function deleteDeadlineAndTasks(params: {
+  uid: string;
+  deadlineId: string;
+  existingTasks: StudyTaskRecord[];
+}): Promise<StudyTaskRecord[]> {
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.delete(doc(firestore, "users", params.uid, "deadlines", params.deadlineId));
+
+  const remainingTasks: StudyTaskRecord[] = [];
+  for (const task of params.existingTasks) {
+    if (task.deadline_id === params.deadlineId) {
+      batch.delete(doc(firestore, "users", params.uid, "study_tasks", task.id));
+    } else {
+      remainingTasks.push(task);
+    }
+  }
+
+  await batch.commit();
+  return remainingTasks;
 }
 
 /**

@@ -8,7 +8,9 @@ import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostpo
 import { signInWithGoogle } from "@/lib/firebase";
 import {
   createDeadlineWithSchedule,
+  deleteDeadlineAndTasks,
   fetchDashboardSnapshot,
+  scheduleTbdDeadline,
   syncScheduleChanges,
   type CourseRecord,
   type DeadlineRecord,
@@ -40,6 +42,9 @@ const LEVEL_STAGES = [
   { day: "Due - 1d", stage: "Final Practice Test & Weakness Review", target: "Night before exam" },
 ];
 
+const CALENDAR_API_BASE = "https://googleapis.com";
+const CLASSROOM_API_BASE = "https://googleapis.com";
+
 const subscribeNoop = () => () => {};
 
 function useTodayIsoDate(): string {
@@ -47,6 +52,56 @@ function useTodayIsoDate(): string {
     subscribeNoop,
     () => toCalendarDate(new Date()),
     () => "2026-12-14"
+  );
+}
+
+function classifyTitle(lower: string): { type: DeadlineType; recommendedGem: GemName } {
+  if (lower.includes("final")) {
+    return { type: "FINAL", recommendedGem: "Concept Explorer" };
+  }
+  if (lower.includes("exam") || lower.includes("midterm")) {
+    const gem: GemName = lower.includes("math")
+      ? "Math Boss Tutor"
+      : lower.includes("science") ||
+        lower.includes("bio") ||
+        lower.includes("chem") ||
+        lower.includes("phys")
+      ? "Science Mastery Tutor"
+      : lower.includes("econ") || lower.includes("bus")
+      ? "Econ & Business Strategist"
+      : lower.includes("eng")
+      ? "English & Writing Coach"
+      : "Concept Explorer";
+    return { type: "EXAM", recommendedGem: gem };
+  }
+  if (lower.includes("quiz")) {
+    return { type: "QUIZ", recommendedGem: "Concept Explorer" };
+  }
+  if (lower.includes("project") || lower.includes("paper") || lower.includes("lab")) {
+    return { type: "PROJECT", recommendedGem: "Project & Assignment Architect" };
+  }
+  return { type: "ASSIGNMENT", recommendedGem: "Project & Assignment Architect" };
+}
+
+function shouldSkipName(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes("holiday") ||
+    lower.includes("contacts") ||
+    lower.includes("birthday") ||
+    lower.includes("reminders") ||
+    lower.includes("no school") ||
+    lower.includes("break") ||
+    lower.includes("office hours") ||
+    lower.includes("zoom") ||
+    lower.includes("advisory") ||
+    lower.includes("slot booking") ||
+    lower.includes("2023") ||
+    lower.includes("2024") ||
+    lower.includes("2025") ||
+    lower.includes("9a") ||
+    lower.includes("6th") ||
+    lower.includes("idp")
   );
 }
 
@@ -60,6 +115,7 @@ export default function DeadlinesPage() {
   const [weaknessLogs, setWeaknessLogs] = useState<WeaknessLogRecord[]>([]);
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
   const [postponingId, setPostponingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
@@ -116,11 +172,12 @@ export default function DeadlinesPage() {
       const updatedDeadline: DeadlineRecord = {
         ...deadline,
         due_date: newDueDate,
+        is_tbd: false,
         updated_at: new Date().toISOString(),
       };
       const nextDeadlines = activeDeadlines
         .map((d) => (d.id === deadline.id ? updatedDeadline : d))
-        .sort((a, b) => a.due_date.localeCompare(b.due_date));
+        .filter((d) => !d.is_tbd && Boolean(d.due_date));
 
       const rebuilt = rescheduleDeadline(deadline, updatedDeadline, activeTasks, {
         today,
@@ -135,7 +192,9 @@ export default function DeadlinesPage() {
         updatedDeadline,
       });
 
-      setDeadlines(nextDeadlines);
+      setDeadlines((prev) =>
+        prev.map((d) => (d.id === deadline.id ? updatedDeadline : d))
+      );
       setTasks(savedTasks);
       setWarnings(rebuilt.warnings);
       setStatusBanner(
@@ -150,6 +209,63 @@ export default function DeadlinesPage() {
     }
   };
 
+  const handleScheduleTbd = async (
+    deadline: DeadlineRecord,
+    newDueDate: string
+  ) => {
+    if (!user) return;
+    setPostponingId(deadline.id);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const res = await scheduleTbdDeadline({
+        uid: user.uid,
+        deadline,
+        newDueDate,
+        existingDeadlines: activeDeadlines,
+        existingTasks: activeTasks,
+        weaknessLogs: activeWeaknessLogs,
+        today,
+      });
+      setDeadlines((prev) =>
+        prev.map((d) => (d.id === deadline.id ? res.deadline : d))
+      );
+      setTasks(res.tasks);
+      setStatusBanner(
+        `Scheduled TBD item "${res.deadline.title}" for ${newDueDate} and generated backward study levels.`
+      );
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "Failed to schedule TBD deadline."
+      );
+    } finally {
+      setPostponingId(null);
+    }
+  };
+
+  const handleDeleteDeadline = async (deadline: DeadlineRecord) => {
+    if (!user) return;
+    setDeletingId(deadline.id);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const remainingTasks = await deleteDeadlineAndTasks({
+        uid: user.uid,
+        deadlineId: deadline.id,
+        existingTasks: activeTasks,
+      });
+      setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
+      setTasks(remainingTasks);
+      setStatusBanner(`Removed "${deadline.title}" and its linked tasks.`);
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "Failed to delete deadline."
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const handleSyncGoogleCalendar = async () => {
     if (!user) return;
     setSyncingGoogle(true);
@@ -161,14 +277,13 @@ export default function DeadlinesPage() {
       const token = authResult.accessToken;
       if (!token) {
         throw new Error(
-          "Could not acquire Google Calendar access token. Please ensure popups are allowed."
+          "Could not acquire Google access token. Please ensure popups are allowed."
         );
       }
 
-      const listRes = await fetch(
-        "https://www.googleapis.com/calendar/v3/users/me/calendarList",
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const listRes = await fetch(`${CALENDAR_API_BASE}/users/me/calendarList`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
       if (!listRes.ok) {
         const errData = await listRes.json().catch(() => ({}));
@@ -188,33 +303,36 @@ export default function DeadlinesPage() {
       ).toISOString();
 
       let importedCount = 0;
+      let tbdImportedCount = 0;
       const nextDeadlines = [...activeDeadlines];
       const nextCourses = [...courses];
       let nextTasks = [...activeTasks];
 
+      const ensureCourse = (rawCourseName: string, recommendedGem: GemName): { course: CourseRecord; isNew: boolean } => {
+        const cleanName = rawCourseName.split(" - ")[0].trim() || "Google Classroom 2026-2027";
+        const found = nextCourses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
+        if (found) return { course: found, isNew: false };
+        const createdCourse: CourseRecord = {
+          id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: cleanName,
+          color: "#3B82F6",
+          active_school_year: "2026-2027",
+          recommended_gem: recommendedGem,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        nextCourses.push(createdCourse);
+        return { course: createdCourse, isNew: true };
+      };
+
+      // 1. Sync dated events from all active Google Calendars
       for (const cal of calendars) {
         const calId = cal.id;
         const calSummary = (cal.summary ?? "").trim();
-        if (!calId) continue;
-
-        const calLower = calSummary.toLowerCase();
-        if (
-          calLower.includes("holiday") ||
-          calLower.includes("contacts") ||
-          calLower.includes("birthday") ||
-          calLower.includes("reminders") ||
-          calLower.includes("2023") ||
-          calLower.includes("2024") ||
-          calLower.includes("2025") ||
-          calLower.includes("9a") ||
-          calLower.includes("6th") ||
-          calLower.includes("idp")
-        ) {
-          continue;
-        }
+        if (!calId || shouldSkipName(calSummary)) continue;
 
         const eventsRes = await fetch(
-          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
+          `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
             calId
           )}/events?timeMin=${encodeURIComponent(nowIso)}&timeMax=${encodeURIComponent(
             thirtyDaysLater
@@ -232,99 +350,36 @@ export default function DeadlinesPage() {
           }>;
         };
 
-        const events = eventsData.items ?? [];
-        for (const ev of events) {
+        for (const ev of eventsData.items ?? []) {
           const summary = (ev.summary ?? "").trim();
-          if (!summary) continue;
-
-          const lower = summary.toLowerCase();
-          if (
-            lower.includes("holiday") ||
-            lower.includes("birthday") ||
-            lower.includes("no school") ||
-            lower.includes("break") ||
-            lower.includes("office hours") ||
-            lower.includes("zoom") ||
-            lower.includes("advisory") ||
-            lower.includes("slot booking") ||
-            lower.includes("2023") ||
-            lower.includes("2024") ||
-            lower.includes("2025")
-          ) {
-            continue;
-          }
+          if (!summary || shouldSkipName(summary)) continue;
 
           const startStr = ev.start?.dateTime ?? ev.start?.date;
           if (!startStr) continue;
           const dueDate = toCalendarDate(new Date(startStr));
           if (dueDate < today) continue;
 
+          const lower = summary.toLowerCase();
           const eventId = ev.id;
           const alreadyExists = nextDeadlines.some(
             (d) =>
-              (eventId && (d as DeadlineRecord & { google_event_id?: string }).google_event_id === eventId) ||
-
+              (eventId && d.google_event_id === eventId) ||
               (d.title.toLowerCase() === lower && d.due_date === dueDate)
           );
           if (alreadyExists) continue;
 
-          let type: DeadlineType = "ASSIGNMENT";
-          let recommendedGem: GemName = "Project & Assignment Architect";
-          if (lower.includes("final")) {
-            type = "FINAL";
-            recommendedGem = "Concept Explorer";
-          } else if (lower.includes("exam") || lower.includes("midterm")) {
-            type = "EXAM";
-            recommendedGem = lower.includes("math")
-              ? "Math Boss Tutor"
-              : lower.includes("science") ||
-                lower.includes("bio") ||
-                lower.includes("chem") ||
-                lower.includes("phys")
-              ? "Science Mastery Tutor"
-              : lower.includes("econ") || lower.includes("bus")
-              ? "Econ & Business Strategist"
-              : lower.includes("eng")
-              ? "English & Writing Coach"
-              : "Concept Explorer";
-          } else if (lower.includes("quiz")) {
-            type = "QUIZ";
-            recommendedGem = "Concept Explorer";
-          } else if (
-            lower.includes("project") ||
-            lower.includes("paper") ||
-            lower.includes("lab")
-          ) {
-            type = "PROJECT";
-            recommendedGem = "Project & Assignment Architect";
-          }
-
-          const cleanName = calSummary.split(" - ")[0].trim() || "Google Classroom 2026-2027";
-          let course = nextCourses.find(
-            (c) => c.name.toLowerCase() === cleanName.toLowerCase()
-          );
-          const isNewCourse = !course;
-
-          if (!course) {
-            course = {
-              id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              name: cleanName,
-              color: "#3B82F6",
-              active_school_year: "2026-2027",
-              recommended_gem: recommendedGem,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            };
-            nextCourses.push(course);
-          }
+          const { type, recommendedGem } = classifyTitle(lower);
+          const { course, isNew } = ensureCourse(calSummary, recommendedGem);
 
           const created = await createDeadlineWithSchedule({
             uid: user.uid,
             course,
-            isNewCourse,
+            isNewCourse: isNew,
             deadlineTitle: summary,
             deadlineType: type,
             dueDate,
+            isTbd: false,
+            googleEventId: eventId,
             recommendedGem,
             existingDeadlines: nextDeadlines,
             existingTasks: nextTasks,
@@ -332,23 +387,100 @@ export default function DeadlinesPage() {
             today,
           });
 
-          (created.deadline as DeadlineRecord & { google_event_id?: string }).google_event_id = eventId;
-
           nextDeadlines.push(created.deadline);
           nextTasks = created.tasks;
           importedCount++;
         }
       }
 
+      // 2. Sync Google Classroom coursework (captures "No due date" items into TBD Queue)
+      const coursesRes = await fetch(`${CLASSROOM_API_BASE}/courses?courseStates=ACTIVE`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (coursesRes.ok) {
+        const coursesData = (await coursesRes.json()) as {
+          courses?: Array<{ id?: string; name?: string }>;
+        };
+
+        for (const gc of coursesData.courses ?? []) {
+          const gcId = gc.id;
+          const gcName = (gc.name ?? "").trim();
+          if (!gcId || shouldSkipName(gcName)) continue;
+
+          const cwRes = await fetch(
+            `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWork?courseWorkStates=PUBLISHED`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          if (!cwRes.ok) continue;
+
+          const cwData = (await cwRes.json()) as {
+            courseWork?: Array<{
+              id?: string;
+              title?: string;
+              dueDate?: { year?: number; month?: number; day?: number };
+            }>;
+          };
+
+          for (const cw of cwData.courseWork ?? []) {
+            const cwTitle = (cw.title ?? "").trim();
+            if (!cwTitle || shouldSkipName(cwTitle)) continue;
+
+            const lower = cwTitle.toLowerCase();
+            const cwEventId = cw.id ? `gcw_${cw.id}` : undefined;
+            const hasDate = Boolean(cw.dueDate?.year && cw.dueDate?.month && cw.dueDate?.day);
+            const dueDate = hasDate
+              ? `${cw.dueDate!.year}-${String(cw.dueDate!.month).padStart(2, "0")}-${String(
+                  cw.dueDate!.day
+                ).padStart(2, "0")}`
+              : "";
+
+            if (hasDate && dueDate < today) continue;
+
+            const alreadyExists = nextDeadlines.some(
+              (d) =>
+                (cwEventId && d.google_event_id === cwEventId) ||
+                (d.title.toLowerCase() === lower && (d.due_date || "") === dueDate)
+            );
+            if (alreadyExists) continue;
+
+            const { type, recommendedGem } = classifyTitle(lower);
+            const { course, isNew } = ensureCourse(gcName, recommendedGem);
+
+            const created = await createDeadlineWithSchedule({
+              uid: user.uid,
+              course,
+              isNewCourse: isNew,
+              deadlineTitle: cwTitle,
+              deadlineType: type,
+              dueDate,
+              isTbd: !hasDate,
+              googleEventId: cwEventId,
+              recommendedGem,
+              existingDeadlines: nextDeadlines,
+              existingTasks: nextTasks,
+              weaknessLogs: activeWeaknessLogs,
+              today,
+            });
+
+            nextDeadlines.push(created.deadline);
+            nextTasks = created.tasks;
+            if (!hasDate) {
+              tbdImportedCount++;
+            } else {
+              importedCount++;
+            }
+          }
+        }
+      }
+
       setCourses(nextCourses);
-      setDeadlines(
-        nextDeadlines.sort((a, b) => a.due_date.localeCompare(b.due_date))
-      );
+      setDeadlines(nextDeadlines);
       setTasks(nextTasks);
       setGoogleSyncStatus(
-        importedCount > 0
-          ? `Successfully synced ${importedCount} new deadline(s) across Google Calendars & Classroom!`
-          : "Google Calendar & Classroom sync complete — all upcoming 2026-2027 academic events are already up to date."
+        importedCount > 0 || tbdImportedCount > 0
+          ? `Synced ${importedCount} dated deadline(s) and ${tbdImportedCount} undated TBD item(s)!`
+          : "Google Calendar & Classroom sync complete — all upcoming 2026-2027 items are up to date."
       );
     } catch (err) {
       setErrorBanner(
@@ -365,6 +497,7 @@ export default function DeadlinesPage() {
     title: string;
     type: DeadlineType;
     dueDate: string;
+    isTbd: boolean;
     courseId?: string;
     courseName: string;
     recommendedGem: GemName;
@@ -394,6 +527,7 @@ export default function DeadlinesPage() {
         deadlineTitle: payload.title,
         deadlineType: payload.type,
         dueDate: payload.dueDate,
+        isTbd: payload.isTbd,
         recommendedGem: payload.recommendedGem,
         existingDeadlines: activeDeadlines,
         existingTasks: activeTasks,
@@ -404,14 +538,12 @@ export default function DeadlinesPage() {
       if (!existingCourse) {
         setCourses((prev) => [...prev, course]);
       }
-      setDeadlines((prev) =>
-        [...prev, created.deadline].sort((a, b) =>
-          a.due_date.localeCompare(b.due_date)
-        )
-      );
+      setDeadlines((prev) => [...prev, created.deadline]);
       setTasks(created.tasks);
       setStatusBanner(
-        `Scheduled "${created.deadline.title}" (due ${created.deadline.due_date}) in Cloud Firestore.`
+        payload.isTbd
+          ? `Added "${created.deadline.title}" to your TBD / Unscheduled Queue.`
+          : `Scheduled "${created.deadline.title}" (due ${created.deadline.due_date}) in Cloud Firestore.`
       );
     } catch (err) {
       setErrorBanner(
@@ -437,7 +569,7 @@ export default function DeadlinesPage() {
         <div className="space-y-1">
           <h2 className="text-sm font-semibold text-white">Google Calendar &amp; Classroom Integration</h2>
           <p className="text-xs text-zinc-300">
-            Instantly sync upcoming academic deadlines for the next 30 days. Automatically filters out holidays/contacts and classifies quizzes, exams, finals, projects, and assignments.
+            Syncs dated events for the next 30 days plus undated Classroom coursework into your TBD Queue.
           </p>
         </div>
         <button
@@ -449,7 +581,7 @@ export default function DeadlinesPage() {
           {syncingGoogle ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Syncing Calendar…
+              Syncing Classroom…
             </>
           ) : (
             <>
@@ -503,7 +635,10 @@ export default function DeadlinesPage() {
           tasks={activeTasks}
           today={today}
           postponingId={postponingId}
+          deletingId={deletingId}
           onPostponeDeadline={handlePostponeDeadline}
+          onScheduleTbdDeadline={handleScheduleTbd}
+          onDeleteDeadline={handleDeleteDeadline}
           onCreateDeadline={handleCreateDeadline}
         />
       ) : null}
