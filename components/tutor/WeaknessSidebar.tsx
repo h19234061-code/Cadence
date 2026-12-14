@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Circle, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Circle, Compass } from "lucide-react";
 import type { WeaknessLogRecord } from "@/lib/firestore";
 
 interface WeaknessSidebarProps {
@@ -96,7 +96,7 @@ export function WeaknessSidebar({
                   onClick={() => onDrillConcept(log)}
                   className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-medium text-violet-200 transition hover:bg-violet-500/20"
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Compass className="h-3 w-3" />
                   Drill in Weakness Recovery
                 </button>
               ) : null}

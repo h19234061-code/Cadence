@@ -11,7 +11,7 @@ import {
   LogOut,
   Menu,
   ShieldCheck,
-  Sparkles,
+  Compass,
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
@@ -34,7 +34,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/tutor",
     label: "6-Gem Tutor",
     description: "Levels 1–5 & Post-L5 modes",
-    icon: Sparkles,
+    icon: Compass,
   },
   {
     href: "/deadlines",
@@ -173,7 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <aside className="hidden w-72 shrink-0 flex-col border-r border-white/[0.07] bg-[#0b0f17]/95 px-4 py-5 backdrop-blur-xl lg:sticky lg:top-0 lg:flex lg:h-screen">
           <div className="mb-6 flex items-center gap-3 px-1.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-400/30 bg-gradient-to-br from-cyan-500/20 to-violet-500/20 text-cyan-300">
-              <Sparkles className="h-4 w-4" />
+              <Compass className="h-4 w-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -219,7 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/[0.07] bg-[#0b0f17]/90 px-4 py-3 backdrop-blur-xl lg:hidden">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-500/15 text-cyan-300">
-                <Sparkles className="h-4 w-4" />
+                <Compass className="h-4 w-4" />
               </div>
               <div>
                 <span className="text-sm font-semibold text-white">Cadence</span>

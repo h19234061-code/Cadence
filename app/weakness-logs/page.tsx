@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Circle, Loader2, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Circle, Loader2, Compass } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import {
@@ -81,7 +81,7 @@ export default function WeaknessLogsPage() {
           href="/tutor?mode=WEAKNESS_RECOVERY"
           className="inline-flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/15 px-4 py-2.5 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/25"
         >
-          <Sparkles className="h-3.5 w-3.5" />
+          <Compass className="h-3.5 w-3.5" />
           Launch Weakness Recovery
         </Link>
       </div>
@@ -196,7 +196,7 @@ export default function WeaknessLogsPage() {
                   )}`}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/20"
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Compass className="h-3 w-3" />
                   Drill Concept
                 </Link>
               </div>
