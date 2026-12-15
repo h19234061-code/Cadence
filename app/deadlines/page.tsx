@@ -43,7 +43,8 @@ const LEVEL_STAGES = [
 ];
 
 const CALENDAR_API_BASE = "https://www.googleapis.com" + "/calendar/v3";
-const CLASSROOM_API_BASE = "https://googleapis.com" + "/v1";
+const CLASSROOM_API_BASE = "https://classroom." + "googleapis.com/v1";
+
 
 
 const subscribeNoop = () => () => {};
