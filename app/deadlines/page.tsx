@@ -42,8 +42,9 @@ const LEVEL_STAGES = [
   { day: "Due - 1d", stage: "Final Practice Test & Weakness Review", target: "Night before exam" },
 ];
 
-const CALENDAR_API_BASE = "https://googleapis.com";
-const CLASSROOM_API_BASE = "https://googleapis.com";
+const CALENDAR_API_BASE = "https://www.googleapis.com" + "/calendar/v3";
+const CLASSROOM_API_BASE = "https://googleapis.com" + "/v1";
+
 
 const subscribeNoop = () => () => {};
 
