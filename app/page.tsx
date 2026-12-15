@@ -448,12 +448,12 @@ export default function DailyDashboardPage() {
 
       {/* Live Status / Warning / Error Banners */}
       {statusBanner ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-xs text-cyan-100">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#27272A] bg-[#111114] px-4 py-3 text-xs text-zinc-200">
           <span>{statusBanner}</span>
           <button
             type="button"
             onClick={() => setStatusBanner(null)}
-            className="text-cyan-300 hover:text-white"
+            className="shrink-0 text-zinc-400 transition hover:text-white"
           >
             Dismiss
           </button>
@@ -461,13 +461,13 @@ export default function DailyDashboardPage() {
       ) : null}
 
       {errorBanner ? (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-xl border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs text-red-300">
           {errorBanner}
         </div>
       ) : null}
 
       {warnings.length > 0 ? (
-        <div className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
+        <div className="space-y-1.5 rounded-xl border border-amber-900/50 bg-amber-950/20 p-4 text-xs text-amber-200">
           <div className="flex items-center gap-2 font-semibold">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             Schedule Guardrail Alerts
@@ -483,12 +483,12 @@ export default function DailyDashboardPage() {
       {/* Loading / Auth Gate */}
       {authLoading || loadingData ? (
         <div className="space-y-4">
-          <div className="h-44 animate-pulse rounded-2xl border border-white/[0.06] bg-white/[0.02]" />
-          <div className="h-64 animate-pulse rounded-2xl border border-white/[0.06] bg-white/[0.02]" />
+          <div className="h-44 animate-pulse rounded-xl border border-[#27272A] bg-[#111114]" />
+          <div className="h-64 animate-pulse rounded-xl border border-[#27272A] bg-[#111114]" />
         </div>
       ) : !user ? (
-        <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#0d121c]/80 p-8 text-center">
-          <Database className="mx-auto h-8 w-8 text-cyan-400" />
+        <div className="rounded-xl border border-dashed border-[#27272A] bg-[#111114] p-8 text-center">
+          <Database className="mx-auto h-8 w-8 text-zinc-400" />
           <h2 className="mt-3 text-base font-semibold text-white">
             Sign in to load your Cloud Firestore Daily Dashboard
           </h2>

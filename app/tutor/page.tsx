@@ -15,6 +15,9 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
+import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
+import { GeminiKeySteps } from "@/components/tutor/GeminiKeySteps";
+import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
 import {
   NotesUploadPanel,
   type UploadedSlideAttachment,
@@ -42,6 +45,9 @@ import {
 
 function TutorWorkspaceInner() {
   const { user } = useAuth();
+  const geminiKey = useGeminiKey();
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [showKeyHelp, setShowKeyHelp] = useState(false);
   const searchParams = useSearchParams();
 
   const gemParam = searchParams.get("gem");
@@ -207,6 +213,7 @@ function TutorWorkspaceInner() {
   ) => {
     const trimmed = textToSend.trim();
     if (!trimmed && attachments.length === 0) return;
+    if (!geminiKey) return;
 
     const effectiveMode = overrideMode ?? activeMode;
     setSending(true);
@@ -230,7 +237,10 @@ function TutorWorkspaceInner() {
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-gemini-key": geminiKey,
+        },
         body: JSON.stringify({
           gemName: selectedGem.name,
           activeMode: effectiveMode,
@@ -251,6 +261,10 @@ function TutorWorkspaceInner() {
 
       const data = (await response.json()) as ParsedTutorResponse & { error?: string };
       if (!response.ok) {
+        if (response.status === 401) {
+          clearGeminiKey();
+          setKeyError(data.error ?? "Your Gemini key didn't work. Paste it again.");
+        }
         throw new Error(data.error || `Tutor request failed (${response.status})`);
       }
 
@@ -413,17 +427,35 @@ function TutorWorkspaceInner() {
     }
   };
 
+  // Still rendering on the server: wait instead of flashing the setup screen.
+  if (geminiKey === null) {
+    return (
+      <div className="space-y-4">
+        <div className="h-32 animate-pulse rounded-xl border border-[#27272A] bg-[#111114]" />
+      </div>
+    );
+  }
+
+  // No key on this device yet: each person brings their own.
+  if (geminiKey === "") {
+    return (
+      <div className="pt-6">
+        <GeminiKeySetup error={keyError} onSaved={() => setKeyError(null)} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Top Header: Live [Level X | Streak: Y/Z] Badge, Yellow Card Indicator, Reset/New Test */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0d121c]/95 p-5">
+      <div className="rounded-xl border border-[#27272A] bg-[#111114] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               {/* Live [Level X | Streak: Y/Z] Header Badge */}
               <span
                 data-testid="level-streak-badge"
-                className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 font-mono text-xs font-semibold text-cyan-200"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#18181B] px-3 py-1 font-mono text-xs font-medium tabular-nums text-zinc-100"
               >
                 {currentLevel >= 6
                   ? "[Mastery Cleared | Level 5+]"
@@ -433,10 +465,10 @@ function TutorWorkspaceInner() {
               {/* Yellow Card Status Indicator */}
               <span
                 data-testid="yellow-card-indicator"
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1 font-mono text-xs font-medium transition ${
                   yellowCardState.active
-                    ? "border-amber-400/60 bg-amber-400/20 text-amber-200 shadow-[0_0_20px_-6px_rgba(251,191,36,0.7)]"
-                    : "border-white/10 bg-white/[0.03] text-zinc-400"
+                    ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                    : "border-[#27272A] bg-transparent text-zinc-500"
                 }`}
                 title={
                   yellowCardState.reason ??
@@ -449,44 +481,59 @@ function TutorWorkspaceInner() {
                   }`}
                 />
                 {yellowCardState.active
-                  ? "YELLOW CARD — Streak Preserved"
-                  : "Yellow Card: Clear"}
+                  ? "Yellow card: streak preserved"
+                  : "Yellow card: clear"}
               </span>
 
               {stageParam ? (
-                <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] text-zinc-300">
+                <span className="rounded-md border border-[#27272A] bg-[#18181B] px-2.5 py-1 font-mono text-[11px] text-zinc-300">
                   {stageParam}
                 </span>
               ) : null}
             </div>
 
             <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
-              6-Gem AI Mastery Tutor{" "}
-              <span className={`text-base font-medium ${selectedGem.accentClass}`}>
+              6-Gem Tutor{" "}
+              <span className="text-base font-medium text-zinc-400">
                 — {selectedGem.name}
               </span>
             </h1>
           </div>
 
-          {/* Reset / New Test Wipe Button */}
-          <div className="flex items-center gap-2">
+          {/* Change key + Reset / New Test Wipe Button */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowKeyHelp((open) => !open)}
+              aria-expanded={showKeyHelp}
+              className="text-xs text-zinc-500 transition hover:text-zinc-200"
+            >
+              {showKeyHelp ? "Hide key help" : "Key help"}
+            </button>
+            <button
+              type="button"
+              onClick={() => clearGeminiKey()}
+              className="text-xs text-zinc-500 transition hover:text-zinc-200"
+            >
+              Change key
+            </button>
             {confirmReset ? (
-              <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5">
-                <span className="text-xs font-medium text-rose-200">
+              <div className="flex items-center gap-2 rounded-lg border border-red-900/50 bg-red-950/30 px-3 py-1.5">
+                <span className="text-xs font-medium text-red-300">
                   Wipe session?
                 </span>
                 <button
                   type="button"
                   disabled={resetting}
                   onClick={() => void handleResetSession()}
-                  className="rounded-lg bg-rose-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
+                  className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-50"
                 >
                   {resetting ? "Wiping..." : "Confirm"}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="rounded-lg border border-white/10 px-2 py-1 text-xs text-zinc-300 hover:text-white"
+                  className="rounded-md border border-[#27272A] px-2 py-1 text-xs text-zinc-300 hover:text-white"
                 >
                   Cancel
                 </button>
@@ -495,9 +542,9 @@ function TutorWorkspaceInner() {
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-200"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#111114] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
                 Reset / New Test
               </button>
             )}
@@ -505,10 +552,8 @@ function TutorWorkspaceInner() {
         </div>
 
         {/* 6-Gem Switcher */}
-        <div className="mt-4 border-t border-white/[0.07] pt-4">
-          <p className="mb-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-            Switch AI Mastery Gem
-          </p>
+        <div className="mt-4 border-t border-[#27272A] pt-4">
+          <p className="mb-2 text-xs text-zinc-500">Choose a tutor</p>
           <div className="flex gap-2 overflow-x-auto pb-1.5 lg:grid lg:grid-cols-3 lg:overflow-visible lg:pb-0 xl:grid-cols-6">
             {GEMS.map((gem) => {
               const active = gem.name === selectedGem.name;
@@ -517,10 +562,10 @@ function TutorWorkspaceInner() {
                   key={gem.id}
                   type="button"
                   onClick={() => setSelectedGemName(gem.name)}
-                  className={`flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition lg:shrink ${
+                  className={`flex shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition lg:shrink ${
                     active
-                      ? "border-cyan-500/45 bg-cyan-500/15 text-white"
-                      : "border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
+                      ? "border-zinc-500 bg-[#18181B] text-white"
+                      : "border-[#27272A] bg-transparent text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
                   }`}
                 >
                   <Zap
@@ -556,12 +601,12 @@ function TutorWorkspaceInner() {
                   ? "Unlocks at Level 5 Mastery"
                   : `Switch to ${mode.label}`
               }
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition lg:py-1 ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition lg:py-1 ${
                 activeMode === mode.id
-                  ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-200"
+                  ? "border-zinc-100 bg-zinc-100 text-zinc-950"
                   : mode.locked
-                  ? "cursor-not-allowed border-white/[0.05] bg-white/[0.01] text-zinc-600"
-                  : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200"
+                  ? "cursor-not-allowed border-[#27272A] text-zinc-600"
+                  : "border-[#27272A] text-zinc-400 hover:text-zinc-200"
               }`}
             >
               {mode.locked ? <Lock className="h-3 w-3" /> : null}
@@ -571,16 +616,32 @@ function TutorWorkspaceInner() {
         </div>
       </div>
 
+      {showKeyHelp ? (
+        <section className="rounded-xl border border-[#27272A] bg-[#111114] p-5">
+          <h2 className="mb-4 text-sm font-semibold text-white">
+            How to get a Gemini key
+          </h2>
+          <GeminiKeySteps />
+          <button
+            type="button"
+            onClick={() => setShowKeyHelp(false)}
+            className="mt-4 rounded-lg border border-[#27272A] px-3 py-1.5 text-xs text-zinc-300 hover:bg-[#18181B] hover:text-white"
+          >
+            Close
+          </button>
+        </section>
+      ) : null}
+
       <AuthStatusBanner />
 
       {/* Banners */}
       {autoSaveToast ? (
-        <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+        <div className="flex items-center justify-between rounded-xl border border-[#27272A] bg-[#111114] px-4 py-2.5 text-xs text-zinc-200">
           <span>{autoSaveToast}</span>
           <button
             type="button"
             onClick={() => setAutoSaveToast(null)}
-            className="text-emerald-300 hover:text-white"
+            className="shrink-0 text-zinc-400 hover:text-white"
           >
             Dismiss
           </button>
@@ -588,7 +649,7 @@ function TutorWorkspaceInner() {
       ) : null}
 
       {errorBanner ? (
-        <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="flex items-center gap-2 rounded-xl border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs text-red-300">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{errorBanner}</span>
         </div>
@@ -596,26 +657,26 @@ function TutorWorkspaceInner() {
 
       {/* Cold Review Quick-Launch Callout when opened from Daily Dashboard */}
       {promptParam ? (
-        <section className="rounded-2xl border border-cyan-500/35 bg-cyan-500/[0.07] p-4">
+        <section className="rounded-xl border border-[#27272A] bg-[#111114] p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono text-[11px] font-semibold text-cyan-200">
-              LAUNCHED MISSION PROMPT ({activeMode})
+            <span className="text-xs font-medium text-zinc-300">
+              Mission prompt <span className="text-zinc-500">({activeMode})</span>
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleCopyPrompt()}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 text-xs text-zinc-200 hover:bg-black/50"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#27272A] px-2.5 py-1 text-xs text-zinc-200 hover:bg-[#18181B]"
               >
                 {copiedPrompt ? (
                   <>
-                    <Check className="h-3 w-3 text-emerald-400" />
+                    <Check className="h-3 w-3 text-zinc-300" />
                     Copied
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3 w-3" />
-                    Copy Prompt
+                    <Copy className="h-3 w-3 text-zinc-400" />
+                    Copy prompt
                   </>
                 )}
               </button>
@@ -623,21 +684,21 @@ function TutorWorkspaceInner() {
                 type="button"
                 disabled={sending}
                 onClick={() => void sendMessageToGem(promptParam)}
-                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-50"
               >
                 <Send className="h-3 w-3" />
-                Run in Tutor
+                Run in tutor
               </button>
             </div>
           </div>
-          <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-zinc-200">
+          <p className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-zinc-300">
             {promptParam}
           </p>
         </section>
       ) : null}
 
       {/* Mobile Pane Switcher (Chat | Slides & Notes | Weakness Logs) */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/[0.08] bg-[#0d121c] p-1 lg:hidden">
+      <div className="grid grid-cols-3 gap-1 rounded-lg border border-[#27272A] bg-[#111114] p-1 lg:hidden">
         {[
           { id: "chat" as const, label: "Tutor Chat" },
           {
@@ -653,9 +714,9 @@ function TutorWorkspaceInner() {
             key={tab.id}
             type="button"
             onClick={() => setMobilePane(tab.id)}
-            className={`rounded-lg px-2 py-2 text-xs font-medium transition ${
+            className={`rounded-md px-2 py-2 text-xs font-medium transition ${
               mobilePane === tab.id
-                ? "bg-cyan-500/20 text-cyan-200"
+                ? "bg-zinc-100 text-zinc-950"
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
@@ -679,37 +740,37 @@ function TutorWorkspaceInner() {
           className={mobilePane === "notes" ? "flex" : "hidden lg:flex"}
         />
 
-        {/* Center Pane: Conversational Tutoring Stream */}
+        {/*
+          Center Pane: Conversational Tutoring Stream.
+          On mobile the pane fills exactly the visible area between the sticky header
+          and the fixed bottom nav (CSS variables come from AppShell), so the composer
+          always sits above the tab bar. Desktop keeps a fixed 650px height.
+        */}
         <section
-          className={`h-[64dvh] min-h-[380px] flex-col rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 lg:col-span-6 lg:flex lg:h-[650px] ${
+          className={`h-[calc(100dvh_-_var(--mobile-header-h)_-_var(--mobile-nav-h)_-_1.5rem)] min-h-[420px] flex-col rounded-xl border border-[#27272A] bg-[#111114] lg:col-span-6 lg:flex lg:h-[650px] ${
             mobilePane === "chat" ? "flex" : "hidden"
           }`}
         >
-          <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
-            <div>
-              <p className="text-xs font-semibold text-white">{selectedGem.name}</p>
-              <p className="text-[11px] text-zinc-500">{selectedGem.tagline}</p>
-            </div>
-            <span className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-              gemini-2.5-flash
-            </span>
+          <div className="border-b border-[#27272A] px-4 py-3">
+            <p className="text-xs font-semibold text-white">{selectedGem.name}</p>
+            <p className="text-[11px] text-zinc-500">{selectedGem.tagline}</p>
           </div>
 
           {/* Messages */}
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
             {loadingSession ? (
               <div className="flex items-center justify-center py-12 text-xs text-zinc-400">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin text-cyan-400" />
-                Loading session from Firestore...
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-zinc-400" />
+                Loading your session...
               </div>
             ) : messages.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.015] p-5 text-center">
+              <div className="rounded-xl border border-dashed border-[#27272A] p-5 text-center">
                 <Zap className="mx-auto h-6 w-6 text-zinc-400" />
                 <p className="mt-2 text-sm font-medium text-white">
                   Start your {selectedGem.name} session
                 </p>
                 <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-                  Attach class slides or notes on the left, or send a topic/question below. Levels 1–3 need a 3-streak; Levels 4–5 need a 4-streak.
+                  Attach class slides or notes, or send a topic or question below. Levels 1–3 need a 3-streak; Levels 4–5 need a 4-streak.
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {[
@@ -722,7 +783,7 @@ function TutorWorkspaceInner() {
                       type="button"
                       disabled={sending}
                       onClick={() => void sendMessageToGem(starter)}
-                      className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] text-zinc-200 transition hover:border-cyan-500/35 hover:bg-cyan-500/10"
+                      className="rounded-lg border border-[#27272A] px-3 py-1.5 text-[11px] text-zinc-300 transition hover:bg-[#18181B] hover:text-white"
                     >
                       {starter}
                     </button>
@@ -738,17 +799,17 @@ function TutorWorkspaceInner() {
                     className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
                   >
                     <div
-                      className={`max-w-[92%] rounded-2xl border px-4 py-3 text-xs leading-relaxed ${
+                      className={`max-w-[92%] rounded-xl border px-4 py-3 text-xs leading-relaxed ${
                         isUser
-                          ? "border-cyan-500/30 bg-cyan-500/15 text-zinc-100"
-                          : "border-white/[0.08] bg-[#07090e] text-zinc-200"
+                          ? "border-[#27272A] bg-[#18181B] text-zinc-100"
+                          : "border-[#27272A] bg-[#09090B] text-zinc-200"
                       }`}
                     >
                       {!isUser && msg.hasYellowCard ? (
-                        <div className="mb-2.5 flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-200">
+                        <div className="mb-2.5 flex items-center gap-2 rounded-md border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-200">
                           <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                           <span>
-                            YELLOW CARD — {msg.yellowCardReason ?? "Minor slip, streak preserved"}
+                            Yellow card: {msg.yellowCardReason ?? "minor slip, streak preserved"}
                           </span>
                         </div>
                       ) : null}
@@ -758,7 +819,7 @@ function TutorWorkspaceInner() {
                           {msg.attachmentNames.map((name) => (
                             <span
                               key={name}
-                              className="rounded border border-cyan-400/30 bg-cyan-950/60 px-2 py-0.5 font-mono text-[10px] text-cyan-200"
+                              className="rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 font-mono text-[10px] text-zinc-300"
                             >
                               {name}
                             </span>
@@ -782,7 +843,7 @@ function TutorWorkspaceInner() {
 
             {sending ? (
               <div className="flex items-center gap-2 text-xs text-zinc-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
                 <span>{selectedGem.name} is grading &amp; preparing next step...</span>
               </div>
             ) : null}
@@ -791,8 +852,8 @@ function TutorWorkspaceInner() {
           </div>
 
           {/* Composer & Quick Actions */}
-          <div className="border-t border-white/[0.07] p-3.5">
-            <div className="mb-2 flex flex-wrap gap-1.5">
+          <div className="shrink-0 border-t border-[#27272A] p-3.5">
+            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible">
               {[
                 "I'm stuck — give a hint without the answer",
                 "Check my reasoning step",
@@ -802,7 +863,7 @@ function TutorWorkspaceInner() {
                   type="button"
                   disabled={sending}
                   onClick={() => void sendMessageToGem(quick)}
-                  className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:text-white disabled:opacity-50"
+                  className="shrink-0 whitespace-nowrap rounded-md border border-[#27272A] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:text-white disabled:opacity-50"
                 >
                   {quick}
                 </button>
@@ -822,12 +883,12 @@ function TutorWorkspaceInner() {
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={handleComposerKeyDown}
                 placeholder={`Answer ${selectedGem.name} or ask a question (Enter to send)...`}
-                className="flex-1 resize-none rounded-xl border border-white/10 bg-[#07090e] px-3.5 py-2.5 text-base text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-cyan-500/50 sm:text-xs"
+                className="flex-1 resize-none rounded-lg border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-base text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500 sm:text-xs"
               />
               <button
                 type="submit"
                 disabled={sending || (!composerText.trim() && attachments.length === 0)}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-zinc-100 px-4 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {sending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -857,8 +918,8 @@ export default function SixGemTutorPage() {
     <Suspense
       fallback={
         <div className="space-y-4">
-          <div className="h-32 animate-pulse rounded-2xl bg-white/[0.04]" />
-          <div className="h-96 animate-pulse rounded-2xl bg-white/[0.03]" />
+          <div className="h-32 animate-pulse rounded-xl border border-[#27272A] bg-[#111114]" />
+          <div className="h-96 animate-pulse rounded-xl border border-[#27272A] bg-[#111114]" />
         </div>
       }
     >

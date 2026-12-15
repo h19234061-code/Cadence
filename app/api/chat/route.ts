@@ -11,6 +11,9 @@ import {
   type TutorMode,
 } from "@/lib/gems";
 
+// Gemini calls with PDFs/images can take longer than the default serverless limit.
+export const maxDuration = 60;
+
 interface ChatHistoryMessage {
   role: "user" | "model";
   text: string;
@@ -41,6 +44,76 @@ interface ChatRequestBody {
 }
 
 const SUPPORTED_INLINE_MIME_PREFIXES = ["image/", "application/pdf"];
+
+// Keeps a single request small enough for Vercel (4.5 MB body limit) and cheap for the caller.
+const LIMITS = {
+  userMessage: 8000,
+  notesText: 20000,
+  stageName: 200,
+  historyMessages: 40,
+  historyText: 8000,
+  attachments: 4,
+  attachmentBase64Total: 3_500_000,
+  weaknessLogs: 30,
+};
+
+/**
+ * Each person uses their own Gemini key, sent with the request.
+ * The server's key (env) is only used in local development, never in production,
+ * so nobody can run up the owner's bill.
+ */
+function resolveApiKey(request: Request): string | null {
+  const supplied = request.headers.get("x-gemini-key")?.trim();
+  if (supplied) return supplied;
+  if (process.env.NODE_ENV !== "production") {
+    return (
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY || null
+    );
+  }
+  return null;
+}
+
+function describeGeminiError(err: unknown): {
+  status: number;
+  error: string;
+  code: string;
+} {
+  const message = err instanceof Error ? err.message.toLowerCase() : "";
+
+  if (
+    message.includes("api key not valid") ||
+    message.includes("api_key_invalid") ||
+    message.includes("api key expired") ||
+    message.includes("[403") ||
+    message.includes("permission_denied")
+  ) {
+    return {
+      status: 401,
+      code: "INVALID_KEY",
+      error:
+        "Google rejected that Gemini key. Check that you copied the whole key, then paste it again.",
+    };
+  }
+
+  if (
+    message.includes("[429") ||
+    message.includes("quota") ||
+    message.includes("resource_exhausted")
+  ) {
+    return {
+      status: 429,
+      code: "RATE_LIMITED",
+      error:
+        "You've hit your Gemini limit for now. Wait a minute and try again. Free keys have daily limits.",
+    };
+  }
+
+  return {
+    status: 502,
+    code: "UPSTREAM_ERROR",
+    error: "The tutor couldn't answer just now. Please try again.",
+  };
+}
 
 function normalizeGeminiHistory(messages: ChatHistoryMessage[]): Content[] {
   const valid = messages.filter((m) => m.text && m.text.trim().length > 0);
@@ -76,14 +149,23 @@ function normalizeGeminiHistory(messages: ChatHistoryMessage[]): Content[] {
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY;
+  const apiKey = resolveApiKey(request);
   if (!apiKey) {
     return NextResponse.json(
       {
-        error:
-          "Google Generative AI API key is missing. Add GEMINI_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY to .env.local and restart the dev server.",
+        code: "NO_KEY",
+        error: "Add your own Gemini key to use the tutor.",
       },
-      { status: 503 }
+      { status: 401 }
+    );
+  }
+  if (apiKey.length < 20 || apiKey.length > 200 || /\s/.test(apiKey)) {
+    return NextResponse.json(
+      {
+        code: "INVALID_KEY",
+        error: "That doesn't look like a Gemini key. Paste it again.",
+      },
+      { status: 401 }
     );
   }
 
@@ -94,13 +176,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
-  const userMessage = (body.userMessage ?? "").trim();
+  const userMessage = (body.userMessage ?? "").trim().slice(0, LIMITS.userMessage);
   const attachments = Array.isArray(body.attachments) ? body.attachments : [];
 
   if (!userMessage && attachments.length === 0) {
     return NextResponse.json(
       { error: "Provide a message or attach study slides/notes." },
       { status: 400 }
+    );
+  }
+
+  if (attachments.length > LIMITS.attachments) {
+    return NextResponse.json(
+      { error: `Attach at most ${LIMITS.attachments} files per message.` },
+      { status: 413 }
+    );
+  }
+  const attachmentSize = attachments.reduce(
+    (sum, file) => sum + (file?.dataBase64?.length ?? 0),
+    0
+  );
+  if (attachmentSize > LIMITS.attachmentBase64Total) {
+    return NextResponse.json(
+      { error: "Those files are too large. Try fewer pages or a smaller file." },
+      { status: 413 }
     );
   }
 
@@ -118,14 +217,26 @@ export async function POST(request: Request) {
     activeMode,
     currentLevel,
     currentStreak,
-    stageName: body.stageName,
-    notesText: body.notesText,
-    weaknessLogs: body.weaknessLogs,
+    stageName:
+      typeof body.stageName === "string"
+        ? body.stageName.slice(0, LIMITS.stageName)
+        : undefined,
+    notesText:
+      typeof body.notesText === "string"
+        ? body.notesText.slice(0, LIMITS.notesText)
+        : undefined,
+    weaknessLogs: Array.isArray(body.weaknessLogs)
+      ? body.weaknessLogs.slice(0, LIMITS.weaknessLogs)
+      : undefined,
   });
 
-  const history = normalizeGeminiHistory(
-    Array.isArray(body.messages) ? body.messages : []
-  );
+  const recentHistory = (Array.isArray(body.messages) ? body.messages : [])
+    .slice(-LIMITS.historyMessages)
+    .map((m) => ({
+      role: m.role,
+      text: typeof m.text === "string" ? m.text.slice(0, LIMITS.historyText) : "",
+    }));
+  const history = normalizeGeminiHistory(recentHistory);
 
   const userParts: Part[] = [];
   const textSections: string[] = [];
@@ -171,8 +282,11 @@ export async function POST(request: Request) {
     const parsed = parseTutorResponse(rawText, currentLevel, currentStreak);
     return NextResponse.json(parsed);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Gemini API request failed.";
-    return NextResponse.json({ error: message }, { status: 502 });
+    // Never echo raw provider errors (they can include request details). Never log the key.
+    const friendly = describeGeminiError(err);
+    return NextResponse.json(
+      { error: friendly.error, code: friendly.code },
+      { status: friendly.status }
+    );
   }
 }

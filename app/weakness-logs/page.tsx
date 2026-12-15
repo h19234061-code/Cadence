@@ -13,6 +13,18 @@ import {
 
 type LogFilter = "ACTIVE" | "RESOLVED" | "ALL";
 
+const FILTER_LABELS: Record<LogFilter, string> = {
+  ACTIVE: "Unresolved",
+  RESOLVED: "Resolved",
+  ALL: "All",
+};
+
+const EMPTY_TITLES: Record<LogFilter, string> = {
+  ACTIVE: "No unresolved logs",
+  RESOLVED: "No resolved logs yet",
+  ALL: "No logs yet",
+};
+
 export default function WeaknessLogsPage() {
   const { user } = useAuth();
   const [filter, setFilter] = useState<LogFilter>("ACTIVE");
@@ -67,76 +79,73 @@ export default function WeaknessLogsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#27272A] pb-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Weakness Logs
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Mistakes diagnosed during Two-Step Deep-Dive Coaching are auto-saved here with concise memory hooks for Weakness Recovery and Cold Review.
+          <p className="mt-1 max-w-xl text-sm text-zinc-400">
+            Mistakes your tutor caught, each with a short memory hook. Drill them here until
+            they stick.
           </p>
         </div>
 
         <Link
           href="/tutor?mode=WEAKNESS_RECOVERY"
-          className="inline-flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/15 px-4 py-2.5 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/25"
+          className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white"
         >
           <Compass className="h-3.5 w-3.5" />
-          Launch Weakness Recovery
+          Start a recovery drill
         </Link>
       </div>
 
       <AuthStatusBanner />
 
       {errorBanner ? (
-        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-xl border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs text-red-300">
           {errorBanner}
         </div>
       ) : null}
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-white/[0.08] bg-[#0d121c] p-1">
+        <div className="inline-flex rounded-lg border border-[#27272A] bg-[#111114] p-1">
           {(["ACTIVE", "RESOLVED", "ALL"] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setFilter(tab)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                 filter === tab
-                  ? "bg-white/[0.08] text-white"
+                  ? "bg-zinc-100 text-zinc-950"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              {tab === "ACTIVE" ? "Unresolved" : tab === "RESOLVED" ? "Resolved" : "All Logs"}
+              {FILTER_LABELS[tab]}
             </button>
           ))}
         </div>
 
-        <span className="font-mono text-[11px] text-zinc-500">
-          {filteredLogs.length} item(s) • [WEAKNESS_LOG: concept | mistake | hook]
+        <span className="text-xs tabular-nums text-zinc-500">
+          {filteredLogs.length} {filteredLogs.length === 1 ? "log" : "logs"}
         </span>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-10 text-xs text-zinc-400">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin text-cyan-400" />
-          Loading Weakness Logs from Firestore...
+        <div className="flex items-center justify-center rounded-xl border border-[#27272A] bg-[#111114] p-10 text-xs text-zinc-400">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin text-zinc-400" />
+          Loading your logs...
         </div>
       ) : filteredLogs.length === 0 ? (
-        <section className="rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-8 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/10 text-amber-300">
-            {filter === "RESOLVED" ? (
-              <CheckCircle2 className="h-5 w-5" />
-            ) : (
-              <AlertTriangle className="h-5 w-5" />
-            )}
-          </div>
-          <h2 className="mt-3 text-sm font-semibold text-white">
-            No {filter === "ALL" ? "" : filter.toLowerCase() + " "}weakness logs yet
-          </h2>
+        <section className="rounded-xl border border-dashed border-[#27272A] bg-[#111114] p-8 text-center">
+          {filter === "RESOLVED" ? (
+            <CheckCircle2 className="mx-auto h-6 w-6 text-zinc-400" />
+          ) : (
+            <AlertTriangle className="mx-auto h-6 w-6 text-zinc-400" />
+          )}
+          <h2 className="mt-3 text-sm font-semibold text-white">{EMPTY_TITLES[filter]}</h2>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-            When a Gem Tutor diagnoses a conceptual error, it logs the concept, mistake explanation, and memory hook directly to Cloud Firestore.
+            When your tutor catches a mistake in a session, it lands here with a memory hook.
           </p>
         </section>
       ) : (
@@ -144,10 +153,8 @@ export default function WeaknessLogsPage() {
           {filteredLogs.map((log) => (
             <article
               key={log.id}
-              className={`flex flex-col justify-between rounded-2xl border p-5 transition ${
-                log.resolved
-                  ? "border-emerald-500/20 bg-emerald-500/[0.03]"
-                  : "border-white/[0.08] bg-[#0d121c]/90"
+              className={`flex flex-col justify-between rounded-xl border border-[#27272A] bg-[#111114] p-5 transition ${
+                log.resolved ? "opacity-60" : ""
               }`}
             >
               <div>
@@ -163,11 +170,12 @@ export default function WeaknessLogsPage() {
                     type="button"
                     disabled={busyId === log.id}
                     onClick={() => void handleToggle(log)}
-                    className="shrink-0 text-zinc-400 hover:text-emerald-300 disabled:opacity-50"
+                    className="shrink-0 text-zinc-400 transition hover:text-white disabled:opacity-50"
                     title={log.resolved ? "Mark unresolved" : "Mark resolved"}
+                    aria-label={log.resolved ? "Mark unresolved" : "Mark resolved"}
                   >
                     {log.resolved ? (
-                      <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                      <CheckCircle2 className="h-5 w-5 text-zinc-100" />
                     ) : (
                       <Circle className="h-5 w-5" />
                     )}
@@ -178,26 +186,24 @@ export default function WeaknessLogsPage() {
                   {log.mistake_explanation}
                 </p>
 
-                <div className="mt-3 rounded-xl border border-cyan-500/20 bg-cyan-500/[0.06] p-3 text-xs text-cyan-200">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-cyan-400">
-                    Memory Hook:{" "}
-                  </span>
+                <div className="mt-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs leading-relaxed text-zinc-200">
+                  <span className="text-zinc-500">Memory hook: </span>
                   {log.memory_hook}
                 </div>
               </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3">
-                <span className="font-mono text-[10px] text-zinc-500">
+              <div className="mt-4 flex items-center justify-between border-t border-[#27272A] pt-3">
+                <span className="text-xs tabular-nums text-zinc-500">
                   {log.created_at.slice(0, 10)}
                 </span>
                 <Link
                   href={`/tutor?mode=WEAKNESS_RECOVERY&prompt=${encodeURIComponent(
                     `Run a Weakness Recovery drill on "${log.concept}". Past mistake: ${log.mistake_explanation}. Memory hook: ${log.memory_hook}.`
                   )}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/20"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white"
                 >
-                  <Compass className="h-3 w-3" />
-                  Drill Concept
+                  <Compass className="h-3 w-3 text-zinc-400" />
+                  Drill this concept
                 </Link>
               </div>
             </article>

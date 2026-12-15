@@ -19,11 +19,11 @@ interface EveningMissionsSectionProps {
   onToggleStatus: (task: StudyTaskRecord) => Promise<void>;
 }
 
-const TASK_TYPE_BADGE: Record<string, string> = {
-  STUDY: "border-violet-500/30 bg-violet-500/10 text-violet-300",
-  FINALS_PREP: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  PROJECT: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
-  HW: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+const TASK_TYPE_LABEL: Record<string, string> = {
+  STUDY: "Study",
+  FINALS_PREP: "Finals prep",
+  PROJECT: "Project",
+  HW: "Homework",
 };
 
 export function EveningMissionsSection({
@@ -51,59 +51,53 @@ export function EveningMissionsSection({
   const completedCount = todayMissions.filter((t) => t.status === "COMPLETED").length;
 
   return (
-    <section className="rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-5">
+    <section className="rounded-xl border border-[#27272A] bg-[#111114] p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-violet-500/30 bg-violet-500/10 text-violet-300">
-            <Flame className="h-4 w-4" />
-          </span>
+          <Flame className="h-4 w-4 shrink-0 text-zinc-400" />
           <div>
             <h2 className="text-sm font-semibold text-white">Evening Study Missions</h2>
             <p className="text-xs text-zinc-400">
-              Grouped by class list &amp; priority • Hard cap of {MAX_TASKS_PER_DAY} evening tasks/day
+              Grouped by class, up to {MAX_TASKS_PER_DAY} a night.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
-            {completedCount}/{todayMissions.length} Done • Cap {todayMissions.length}/{MAX_TASKS_PER_DAY}
-          </span>
-        </div>
+        <span className="text-xs tabular-nums text-zinc-500">
+          {completedCount} of {todayMissions.length} done
+        </span>
       </div>
 
       {classGroups.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.015] p-6 text-center">
-          <p className="text-sm font-medium text-zinc-200">
-            No Evening Study Missions scheduled for today
-          </p>
+        <div className="rounded-lg border border-dashed border-[#27272A] p-6 text-center">
+          <p className="text-sm font-medium text-zinc-200">Nothing to study tonight</p>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-            Add an upcoming deadline below or load the sample study week to populate your backward-scheduled missions.
+            Add a deadline below and your study plan will fill in automatically.
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           {classGroups.map(([courseId, courseTasks]) => {
             const course = courseMap.get(courseId);
-            const accent = course?.color ?? "#8B5CF6";
+            const accent = course?.color ?? "#71717A";
 
             return (
               <div
                 key={courseId}
-                className="rounded-xl border border-white/[0.07] bg-[#090d16] p-4"
+                className="rounded-lg border border-[#27272A] bg-[#09090B] p-4"
               >
                 {/* Class Header */}
-                <div className="mb-3 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-[#27272A] pb-2.5">
                   <div className="flex items-center gap-2.5">
                     <span
-                      className="h-3 w-3 rounded-full"
+                      className="h-2.5 w-2.5 rounded-full"
                       style={{ backgroundColor: accent }}
                     />
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-                      {course?.name ?? "General Course"}
+                    <h3 className="text-sm font-medium text-zinc-100">
+                      {course?.name ?? "General course"}
                     </h3>
                   </div>
-                  <span className="font-mono text-[11px] text-zinc-500">
+                  <span className="text-xs tabular-nums text-zinc-500">
                     {courseTasks.length} {courseTasks.length === 1 ? "mission" : "missions"}
                   </span>
                 </div>
@@ -128,10 +122,8 @@ export function EveningMissionsSection({
                     return (
                       <div
                         key={task.id}
-                        className={`flex flex-col gap-3 rounded-xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
-                          isCompleted
-                            ? "border-emerald-500/20 bg-emerald-500/[0.04]"
-                            : "border-white/[0.07] bg-white/[0.02] hover:border-white/[0.14]"
+                        className={`flex flex-col gap-3 rounded-lg border border-[#27272A] bg-[#111114] p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
+                          isCompleted ? "opacity-60" : "hover:border-zinc-600"
                         }`}
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -139,11 +131,11 @@ export function EveningMissionsSection({
                             type="button"
                             disabled={busyTaskId === task.id}
                             onClick={() => void onToggleStatus(task)}
-                            className="mt-0.5 shrink-0 text-zinc-400 transition hover:text-emerald-300 disabled:opacity-50"
-                            aria-label={isCompleted ? "Mark task pending" : "Mark task completed"}
+                            className="mt-0.5 shrink-0 text-zinc-400 transition hover:text-white disabled:opacity-50"
+                            aria-label={isCompleted ? "Mark as not done" : "Mark as done"}
                           >
                             {isCompleted ? (
-                              <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                              <CheckCircle2 className="h-5 w-5 text-zinc-100" />
                             ) : (
                               <Circle className="h-5 w-5" />
                             )}
@@ -159,25 +151,20 @@ export function EveningMissionsSection({
                                 {task.stage_name}
                               </span>
 
-                              <span
-                                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                                  TASK_TYPE_BADGE[task.task_type] ??
-                                  "border-white/10 bg-white/5 text-zinc-300"
-                                }`}
-                              >
-                                {task.task_type}
+                              <span className="rounded border border-[#27272A] px-1.5 py-0.5 text-[11px] text-zinc-400">
+                                {TASK_TYPE_LABEL[task.task_type] ?? task.task_type}
                               </span>
 
                               {task.level_target ? (
-                                <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                                  L{task.level_target}
+                                <span className="rounded border border-[#27272A] px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-400">
+                                  Level {task.level_target}
                                 </span>
                               ) : null}
 
                               {task.rolled_over_from ? (
-                                <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                                <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
                                   <RotateCcw className="h-2.5 w-2.5" />
-                                  From {task.rolled_over_from}
+                                  Moved from {task.rolled_over_from}
                                 </span>
                               ) : null}
                             </div>
@@ -186,25 +173,22 @@ export function EveningMissionsSection({
                               <p className="text-xs text-zinc-400">{task.evening_focus}</p>
                             ) : null}
 
-                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
-                              <span className="font-mono text-zinc-400">
-                                P{task.priority}
-                              </span>
-                              <span className="inline-flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+                              <span className="inline-flex items-center gap-1 tabular-nums">
                                 <Clock className="h-3 w-3" />
-                                {task.duration_mins}m
+                                {task.duration_mins} min
                               </span>
-                              <span className="text-cyan-300/90">{task.recommended_gem}</span>
+                              <span>{task.recommended_gem}</span>
                             </div>
                           </div>
                         </div>
 
                         <Link
                           href={tutorHref}
-                          className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/20 sm:w-auto sm:py-1.5"
+                          className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#27272A] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white sm:w-auto sm:py-1.5"
                         >
-                          Start with Gem
-                          <ArrowRight className="h-3.5 w-3.5" />
+                          Start
+                          <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
                         </Link>
                       </div>
                     );

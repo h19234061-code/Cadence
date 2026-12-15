@@ -31,7 +31,11 @@ interface NotesUploadPanelProps {
   className?: string;
 }
 
-const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024; // 4 MB limit per slide/file
+// These match the limits in /api/chat (4 files, ~3.5 MB of encoded data per message).
+// Base64 adds about a third to a file's size, so 2.5 MB of files stays under that cap.
+const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024; // per file
+const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024; // all attached files together
+const MAX_ATTACHMENTS = 4;
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -67,10 +71,15 @@ export function NotesUploadPanel({
     setUploadError(null);
 
     const added: UploadedSlideAttachment[] = [];
+    let runningCount = attachments.length;
+    let runningBytes = attachments.reduce(
+      (sum, att) => sum + Math.floor(att.dataBase64.length * 0.75),
+      0
+    );
 
     for (const file of Array.from(fileList)) {
       if (file.size > MAX_ATTACHMENT_BYTES) {
-        setUploadError(`${file.name} exceeds 4 MB per-file limit.`);
+        setUploadError(`${file.name} is over 2.5 MB. Try a smaller file or fewer pages.`);
         continue;
       }
 
@@ -78,6 +87,17 @@ export function NotesUploadPanel({
         const text = await file.text();
         const prefix = notesText.trim() ? `${notesText.trim()}\n\n` : "";
         onNotesChange(`${prefix}--- ${file.name} ---\n${text.slice(0, 8000)}`);
+        continue;
+      }
+
+      if (runningCount >= MAX_ATTACHMENTS) {
+        setUploadError(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
+        break;
+      }
+      if (runningBytes + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+        setUploadError(
+          "Those files are too big to send together. Attach fewer, or send them in separate messages."
+        );
         continue;
       }
 
@@ -91,6 +111,8 @@ export function NotesUploadPanel({
           dataBase64,
           previewUrl: isImage ? `data:${file.type};base64,${dataBase64}` : undefined,
         });
+        runningCount += 1;
+        runningBytes += file.size;
       } catch (err) {
         setUploadError(err instanceof Error ? err.message : `Failed to process ${file.name}`);
       }
@@ -114,43 +136,48 @@ export function NotesUploadPanel({
 
   if (collapsed) {
     return (
-      <div className={`hidden flex-col items-center rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-2.5 lg:col-span-1 lg:flex ${className}`}>
+      <div
+        className={`hidden flex-col items-center rounded-xl border border-[#27272A] bg-[#111114] p-2.5 lg:col-span-1 lg:flex ${className}`}
+      >
         <button
           type="button"
           onClick={() => setCollapsed(false)}
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white"
-          title="Expand Slides & Notes Panel"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#27272A] text-zinc-300 hover:bg-[#18181B] hover:text-white"
+          title="Expand slides and notes"
+          aria-label="Expand slides and notes"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
-        <span className="mt-3 text-[10px] font-mono uppercase tracking-widest text-zinc-500 [writing-mode:vertical-rl]">
-          Slides &amp; Notes
+        <span className="mt-3 text-xs text-zinc-500 [writing-mode:vertical-rl]">
+          Slides &amp; notes
         </span>
       </div>
     );
   }
 
   return (
-    <aside className={`flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-[#0d121c]/90 p-4 lg:col-span-3 ${className}`}>
+    <aside
+      className={`flex flex-col gap-3 rounded-xl border border-[#27272A] bg-[#111114] p-4 lg:col-span-3 ${className}`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BookOpen className="h-4 w-4 text-cyan-300" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-            Slides &amp; Study Notes
-          </h2>
+          <BookOpen className="h-4 w-4 text-zinc-400" />
+          <h2 className="text-sm font-semibold text-white">Slides &amp; notes</h2>
         </div>
         <button
           type="button"
           onClick={() => setCollapsed(true)}
-          className="hidden rounded-lg border border-white/[0.08] bg-white/[0.03] p-1 text-zinc-400 hover:text-white lg:inline-flex"
-          title="Collapse Panel"
+          className="hidden rounded-md border border-[#27272A] p-1 text-zinc-400 hover:bg-[#18181B] hover:text-white lg:inline-flex"
+          title="Collapse panel"
+          aria-label="Collapse panel"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      <p className="text-[11px] leading-relaxed text-zinc-400">
-        Upload class slide images, PDFs, or paste lecture notes. Gemini grounds every question in your material.
+      <p className="text-xs leading-relaxed text-zinc-400">
+        Add slide photos, PDFs, or your notes. The tutor builds its questions from your own
+        material.
       </p>
 
       {/* File Upload Trigger */}
@@ -165,14 +192,17 @@ export function NotesUploadPanel({
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
-        className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-cyan-500/35 bg-cyan-500/[0.05] px-3 py-2.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/10"
+        className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-[#27272A] px-3 py-2.5 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white"
       >
-        <ImagePlus className="h-4 w-4" />
-        Upload Slide Image / PDF / Notes
+        <ImagePlus className="h-4 w-4 text-zinc-400" />
+        Add slides, PDF, or notes
       </button>
 
       {uploadError ? (
-        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+        <p
+          role="alert"
+          className="rounded-lg border border-red-900/50 bg-red-950/30 px-2.5 py-1.5 text-xs text-red-300"
+        >
           {uploadError}
         </p>
       ) : null}
@@ -180,38 +210,37 @@ export function NotesUploadPanel({
       {/* Uploaded Slides / Attachments */}
       {attachments.length > 0 ? (
         <div className="space-y-2">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-            Attached to Next Turn ({attachments.length})
+          <p className="text-xs text-zinc-500">
+            Sending with your next message ({attachments.length})
           </p>
           <div className="space-y-2">
             {attachments.map((att) => (
               <div
                 key={att.id}
-                className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#07090e] p-2"
+                className="flex items-center gap-2.5 rounded-lg border border-[#27272A] bg-[#09090B] p-2"
               >
                 {att.previewUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={att.previewUrl}
                     alt={att.name}
-                    className="h-10 w-10 shrink-0 rounded-lg border border-white/10 object-cover"
+                    className="h-10 w-10 shrink-0 rounded-md border border-[#27272A] object-cover"
                   />
                 ) : (
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-cyan-300">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#27272A] bg-[#18181B] text-zinc-400">
                     <FileText className="h-4 w-4" />
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-zinc-200">{att.name}</p>
-                  <p className="truncate font-mono text-[10px] text-zinc-500">
-                    {att.mimeType}
-                  </p>
+                  <p className="truncate text-[11px] text-zinc-500">{att.mimeType}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => onRemoveAttachment(att.id)}
-                  className="rounded-md p-1 text-zinc-500 hover:bg-white/[0.06] hover:text-rose-300"
-                  title="Remove attachment"
+                  className="rounded-md p-1.5 text-zinc-500 hover:bg-[#18181B] hover:text-white"
+                  title="Remove file"
+                  aria-label={`Remove ${att.name}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -224,18 +253,15 @@ export function NotesUploadPanel({
       {/* Study Notes Textarea */}
       <div className="flex flex-1 flex-col gap-2">
         <div className="flex items-center justify-between">
-          <label
-            htmlFor="tutor-notes-input"
-            className="font-mono text-[10px] uppercase tracking-wider text-zinc-500"
-          >
-            Study Notes Context
+          <label htmlFor="tutor-notes-input" className="text-xs text-zinc-500">
+            Your notes
           </label>
           {canSaveToCloud && onSaveNotes ? (
             <button
               type="button"
               disabled={savingNotes}
               onClick={() => void handleSaveNotes()}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan-300 hover:text-cyan-200 disabled:opacity-50"
+              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 transition hover:text-white disabled:opacity-50"
             >
               {savingNotes ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -251,8 +277,8 @@ export function NotesUploadPanel({
           rows={7}
           value={notesText}
           onChange={(e) => onNotesChange(e.target.value)}
-          placeholder="Paste key formulas, lecture outline, rubric constraints, or slide text here..."
-          className="w-full flex-1 resize-y rounded-xl border border-white/[0.08] bg-[#07090e] p-3 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-cyan-500/40 sm:text-xs"
+          placeholder="Paste formulas, an outline, a rubric, or slide text..."
+          className="w-full flex-1 resize-y rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-base leading-relaxed text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500 sm:text-xs"
         />
       </div>
     </aside>
