@@ -18,6 +18,7 @@ import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { GeminiKeySteps } from "@/components/tutor/GeminiKeySteps";
 import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
+import { friendlyError } from "@/lib/friendlyError";
 import {
   NotesUploadPanel,
   type UploadedSlideAttachment,
@@ -193,7 +194,7 @@ function TutorWorkspaceInner() {
       .catch((err) => {
         if (cancelled) return;
         setErrorBanner(
-          err instanceof Error ? err.message : "Failed to load tutor session from Firestore."
+          friendlyError(err, "Couldn't load your session. Please try again.")
         );
         setSessionState((prev) => ({ ...prev, loadedKey: loadKey }));
       });
@@ -316,7 +317,7 @@ function TutorWorkspaceInner() {
           });
           setWeaknessLogs((prev) => [...savedLogs, ...prev]);
           setAutoSaveToast(
-            `Auto-saved ${savedLogs.length} weakness log(s) to Cloud Firestore.`
+            `Saved ${savedLogs.length} new weakness log(s).`
           );
         }
       }
@@ -347,7 +348,7 @@ function TutorWorkspaceInner() {
       created_at: messages[0]?.created_at ?? now,
       updated_at: now,
     });
-    setAutoSaveToast("Study notes saved to Cloud Firestore.");
+    setAutoSaveToast("Notes saved.");
   };
 
   const handleResetSession = async () => {
@@ -374,10 +375,10 @@ function TutorWorkspaceInner() {
           notesText,
         });
       }
-      setAutoSaveToast("Session reset to [Level 1 | Streak: 0/3].");
+      setAutoSaveToast("Session reset. Back to Level 1.");
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Failed to reset session."
+        friendlyError(err, "Couldn't reset the session. Please try again.")
       );
     } finally {
       setResetting(false);

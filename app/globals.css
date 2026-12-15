@@ -39,4 +39,7 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #3F3F46;
 }
-
+:focus-visible { outline: 2px solid #a1a1aa; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

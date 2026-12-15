@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Circle, Loader2, Compass } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
+import { friendlyError } from "@/lib/friendlyError";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import {
   fetchWeaknessLogs,
@@ -46,7 +47,7 @@ export default function WeaknessLogsPage() {
       .catch((err) => {
         if (cancelled) return;
         setErrorBanner(
-          err instanceof Error ? err.message : "Failed to load Weakness Logs."
+          friendlyError(err, "Couldn't load your logs. Please try again.")
         );
         setLoadedUid(user.uid);
       });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { CalendarClock, Clock, Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { GEMS, type GemName } from "@/lib/gems";
 import type { CourseRecord, DeadlineRecord, StudyTaskRecord } from "@/lib/firestore";
@@ -15,8 +16,8 @@ interface DeadlinesPostponeSectionProps {
   postponingId: string | null;
   deletingId: string | null;
   onPostponeDeadline: (deadline: DeadlineRecord, newDueDate: string) => Promise<void>;
-  onScheduleTbdDeadline: (deadline: DeadlineRecord, newDueDate: string) => Promise<void>;
-  onDeleteDeadline: (deadline: DeadlineRecord) => Promise<void>;
+  onScheduleTbdDeadline?: (deadline: DeadlineRecord, newDueDate: string) => Promise<void>;
+  onDeleteDeadline?: (deadline: DeadlineRecord) => Promise<void>;
   onCreateDeadline: (payload: {
     courseName: string;
     courseId?: string;
@@ -148,8 +149,8 @@ export function DeadlinesPostponeSection({
                           disabled={isBusy}
                           title="Delete deadline"
                           aria-label={`Delete ${dl.title}`}
-                          onClick={() => void onDeleteDeadline(dl)}
-                          className="rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-red-900 hover:text-red-300 disabled:opacity-50"
+                          onClick={() => void onDeleteDeadline?.(dl)}
+                          className={`rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-red-900 hover:text-red-300 disabled:opacity-50 ${onDeleteDeadline ? "" : "hidden"}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -158,7 +159,7 @@ export function DeadlinesPostponeSection({
                     <h3 className="mt-2 text-sm font-semibold text-white">{dl.title}</h3>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[#27272A] pt-3">
+                  <div className={`${onScheduleTbdDeadline ? "flex" : "hidden"} flex-wrap items-center gap-2 border-t border-[#27272A] pt-3`}>
                     <input
                       type="date"
                       value={pickedDate}
@@ -173,7 +174,7 @@ export function DeadlinesPostponeSection({
                     <button
                       type="button"
                       disabled={isBusy || !pickedDate}
-                      onClick={() => void onScheduleTbdDeadline(dl, pickedDate)}
+                      onClick={() => void onScheduleTbdDeadline?.(dl, pickedDate)}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
                     >
                       {postponingId === dl.id ? (
@@ -182,6 +183,16 @@ export function DeadlinesPostponeSection({
                       Set date
                     </button>
                   </div>
+                  {!onScheduleTbdDeadline ? (
+                    <div className="border-t border-[#27272A] pt-3">
+                      <Link
+                        href="/deadlines"
+                        className="text-xs text-zinc-300 underline decoration-zinc-600 underline-offset-4 hover:text-white hover:decoration-zinc-300"
+                      >
+                        Set a date on the Deadlines page
+                      </Link>
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
@@ -392,8 +403,8 @@ export function DeadlinesPostponeSection({
                           disabled={isBusy}
                           title="Delete deadline"
                           aria-label={`Delete ${dl.title}`}
-                          onClick={() => void onDeleteDeadline(dl)}
-                          className="rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-red-900 hover:text-red-300 disabled:opacity-50"
+                          onClick={() => void onDeleteDeadline?.(dl)}
+                          className={`rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-red-900 hover:text-red-300 disabled:opacity-50 ${onDeleteDeadline ? "" : "hidden"}`}
                         >
                           {deletingId === dl.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-red-300" />

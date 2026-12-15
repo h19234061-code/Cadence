@@ -39,6 +39,10 @@ const LAYOUT_VARS = {
   "--mobile-nav-h": "calc(3.75rem + env(safe-area-inset-bottom, 0px))",
 } as CSSProperties;
 
+// Set NEXT_PUBLIC_FEEDBACK_URL (e.g. "mailto:you@gmail.com?subject=Cadence%20feedback" or "sms:+15551234567")
+// to show a "Send feedback" link. It stays hidden when unset.
+const FEEDBACK_URL = process.env.NEXT_PUBLIC_FEEDBACK_URL;
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, loading, authError, isConfigured, signIn, signOut } = useAuth();
@@ -134,6 +138,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     </div>
   );
 
+  const feedbackLink = FEEDBACK_URL ? (
+    <a
+      href={FEEDBACK_URL}
+      className="mb-2 block px-3 py-1.5 text-xs text-zinc-500 transition-colors hover:text-zinc-200"
+    >
+      Send feedback
+    </a>
+  ) : null;
+
   return (
     <div
       style={LAYOUT_VARS}
@@ -151,7 +164,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           <div className="flex-1 overflow-y-auto">{renderNavLinks()}</div>
 
-          <div className="mt-4">{renderAuthPanel()}</div>
+          <div className="mt-4">{feedbackLink}{renderAuthPanel()}</div>
         </aside>
 
         {/* Main Column */}
@@ -190,7 +203,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {mobileMenuOpen ? (
             <div className="border-b border-[#27272A] bg-[#09090B] p-4 lg:hidden">
               {renderNavLinks(() => setMobileMenuOpen(false))}
-              <div className="mt-4">{renderAuthPanel()}</div>
+              <div className="mt-4">{feedbackLink}{renderAuthPanel()}</div>
             </div>
           ) : null}
 

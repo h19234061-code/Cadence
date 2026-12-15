@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Database,
@@ -9,14 +10,18 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
+import { friendlyError } from "@/lib/friendlyError";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { ColdReviewSection } from "@/components/dashboard/ColdReviewSection";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { EveningMissionsSection } from "@/components/dashboard/EveningMissionsSection";
+import { RecentSessions } from "@/components/dashboard/RecentSessions";
 import {
   createColdReviewTask,
   createDeadlineWithSchedule,
+  deleteDeadlineAndTasks,
   fetchDashboardSnapshot,
+  scheduleTbdDeadline,
   seedSampleStudyData,
   syncScheduleChanges,
   updateStudyTaskStatus,
@@ -36,6 +41,9 @@ import {
   type DeadlineType,
   type ScheduleWarning,
 } from "@/lib/scheduler";
+
+// Muted tones for newly created classes, picked in rotation.
+const COURSE_COLORS = ["#84A98C", "#C98B6B", "#7C93B8", "#C9B77C", "#A58AA8"];
 
 const subscribeNoop = () => () => {};
 
@@ -75,6 +83,7 @@ export default function DailyDashboardPage() {
   const [rollingOver, setRollingOver] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [postponingId, setPostponingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -97,7 +106,7 @@ export default function DailyDashboardPage() {
       .catch((err) => {
         if (cancelled) return;
         setErrorBanner(
-          err instanceof Error ? err.message : "Failed to load Cloud Firestore study data."
+          friendlyError(err, "Couldn't load your study data. Please try again.")
         );
         setLoadedUid(user.uid);
       });
@@ -153,6 +162,33 @@ export default function DailyDashboardPage() {
     };
   }, [activeTasks]);
 
+  // Simple progress numbers for the "Your week" card
+  const progress = useMemo(() => {
+    const completed = activeTasks.filter((t) => t.status === "COMPLETED");
+    const doneDates = new Set(completed.map((t) => t.scheduled_date));
+
+    let weekDone = 0;
+    for (const t of completed) {
+      const age = diffDays(t.scheduled_date, today);
+      if (age >= 0 && age < 7) weekDone += 1;
+    }
+
+    // Streak: consecutive days with at least one finished task, ending today
+    // (or yesterday, so the streak doesn't reset before you've studied today).
+    let cursor = doneDates.has(today) ? today : addDays(today, -1);
+    let streak = 0;
+    while (doneDates.has(cursor) && streak < 365) {
+      streak += 1;
+      cursor = addDays(cursor, -1);
+    }
+
+    return {
+      streak,
+      weekDone,
+      weakFixed: activeWeaknessLogs.filter((w) => w.resolved).length,
+    };
+  }, [activeTasks, activeWeaknessLogs, today]);
+
   const handleToggleTaskStatus = async (task: StudyTaskRecord) => {
     if (!user) return;
     const nextStatus = task.status === "COMPLETED" ? "PENDING" : "COMPLETED";
@@ -167,7 +203,7 @@ export default function DailyDashboardPage() {
       );
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Could not update task status."
+        friendlyError(err, "Couldn't update that task. Please try again.")
       );
     } finally {
       setBusyTaskId(null);
@@ -195,7 +231,7 @@ export default function DailyDashboardPage() {
       setStatusBanner(`Added Morning Cold Review "${created.stage_name}".`);
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Failed to save Cold Review."
+        friendlyError(err, "Couldn't save that review. Please try again.")
       );
     }
   };
@@ -245,11 +281,11 @@ export default function DailyDashboardPage() {
       setTasks(saved);
       setWarnings(result.warnings);
       setStatusBanner(
-        `Rolled over ${result.rolledOverCount} missed task(s) starting ${effectiveAnchor} (max 2 rolled-over/day & max 3 evening tasks/day).`
+        `Moved ${result.rolledOverCount} missed task(s) forward, starting ${effectiveAnchor}.`
       );
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Failed to run rollover pass."
+        friendlyError(err, "Couldn't move your missed tasks. Please try again.")
       );
     } finally {
       setRollingOver(false);
@@ -293,11 +329,11 @@ export default function DailyDashboardPage() {
       setTasks(savedTasks);
       setWarnings(rebuilt.warnings);
       setStatusBanner(
-        `Postponed "${deadline.title}" to ${newDueDate}: preserved ${rebuilt.preservedCount} completed/locked record(s) and rebuilt ${rebuilt.generatedCount} uncompleted task(s).`
+        `Moved "${deadline.title}" to ${newDueDate}. Kept ${rebuilt.preservedCount} finished task(s) and rebuilt ${rebuilt.generatedCount} remaining one(s).`
       );
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Failed to postpone deadline."
+        friendlyError(err, "Couldn't change that date. Please try again.")
       );
     } finally {
       setPostponingId(null);
@@ -324,7 +360,7 @@ export default function DailyDashboardPage() {
       const course: CourseRecord = existingCourse ?? {
         id: `course_${Date.now()}`,
         name: payload.courseName,
-        color: "#06B6D4",
+        color: COURSE_COLORS[courses.length % COURSE_COLORS.length],
         active_school_year: "2026-2027",
         recommended_gem: payload.recommendedGem,
         created_at: now,
@@ -355,12 +391,67 @@ export default function DailyDashboardPage() {
       );
       setTasks(created.tasks);
       setStatusBanner(
-        `Scheduled "${created.deadline.title}" (due ${created.deadline.due_date}) into Cloud Firestore.`
+        `Added "${created.deadline.title}" (due ${created.deadline.due_date}) and built your study plan.`
       );
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Failed to create deadline."
+        friendlyError(err, "Couldn't add that deadline. Please try again.")
       );
+    }
+  };
+
+  const handleDeleteDeadline = async (deadline: DeadlineRecord) => {
+    if (!user) return;
+    setDeletingId(deadline.id);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const remaining = await deleteDeadlineAndTasks({
+        uid: user.uid,
+        deadlineId: deadline.id,
+        existingTasks: tasks,
+      });
+      setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
+      setTasks(remaining);
+      setStatusBanner(`Deleted "${deadline.title}".`);
+    } catch (err) {
+      setErrorBanner(friendlyError(err, "Couldn't delete that deadline. Please try again."));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleScheduleTbdDeadline = async (
+    deadline: DeadlineRecord,
+    newDueDate: string
+  ) => {
+    if (!user) return;
+    setPostponingId(deadline.id);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const result = await scheduleTbdDeadline({
+        uid: user.uid,
+        deadline,
+        newDueDate,
+        existingDeadlines: deadlines,
+        existingTasks: tasks,
+        weaknessLogs,
+        today,
+      });
+      setDeadlines((prev) =>
+        prev
+          .map((d) => (d.id === deadline.id ? result.deadline : d))
+          .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""))
+      );
+      setTasks(result.tasks);
+      setStatusBanner(
+        `Set "${deadline.title}" for ${newDueDate} and built your study plan.`
+      );
+    } catch (err) {
+      setErrorBanner(friendlyError(err, "Couldn't set that date. Please try again."));
+    } finally {
+      setPostponingId(null);
     }
   };
 
@@ -376,11 +467,11 @@ export default function DailyDashboardPage() {
       setWeaknessLogs(snap.weaknessLogs);
       setWarnings([]);
       setStatusBanner(
-        "Loaded sample courses, Morning Cold Reviews, Evening Study Missions, and upcoming deadlines into Cloud Firestore."
+        "Loaded a sample study week."
       );
     } catch (err) {
       setErrorBanner(
-        err instanceof Error ? err.message : "Failed to seed sample data."
+        friendlyError(err, "Couldn't load the sample week. Please try again.")
       );
     } finally {
       setSeeding(false);
@@ -403,13 +494,13 @@ export default function DailyDashboardPage() {
               {todayLabel} ({today})
             </span>
             <span className="text-zinc-600">•</span>
-            <span>Cognitive Cap: 3 Evening Missions</span>
+            <span>Up to 3 evening missions a day</span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Daily Dashboard
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Morning Cold Review followed by class-grouped Evening Study Missions.
+            Start with a morning review, then work through tonight&rsquo;s missions.
           </p>
         </div>
 
@@ -440,7 +531,7 @@ export default function DailyDashboardPage() {
             ) : (
               <RefreshCw className="h-3.5 w-3.5 text-zinc-400" />
             )}
-            Missed Today / Rollover
+            Move missed tasks
           </button>
         </div>
       </div>
@@ -461,8 +552,18 @@ export default function DailyDashboardPage() {
       ) : null}
 
       {errorBanner ? (
-        <div className="rounded-xl border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs text-red-300">
-          {errorBanner}
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-900/50 bg-red-950/30 px-4 py-3 text-xs text-red-300"
+        >
+          <span>{errorBanner}</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="shrink-0 rounded-md border border-red-900/60 px-2.5 py-1 font-medium text-red-200 transition hover:bg-red-950/60"
+          >
+            Reload
+          </button>
         </div>
       ) : null}
 
@@ -470,7 +571,7 @@ export default function DailyDashboardPage() {
         <div className="space-y-1.5 rounded-xl border border-amber-900/50 bg-amber-950/20 p-4 text-xs text-amber-200">
           <div className="flex items-center gap-2 font-semibold">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            Schedule Guardrail Alerts
+            Heads up
           </div>
           {warnings.map((w, idx) => (
             <p key={`${w.deadline_id}-${idx}`} className="text-amber-100/90">
@@ -490,14 +591,58 @@ export default function DailyDashboardPage() {
         <div className="rounded-xl border border-dashed border-[#27272A] bg-[#111114] p-8 text-center">
           <Database className="mx-auto h-8 w-8 text-zinc-400" />
           <h2 className="mt-3 text-base font-semibold text-white">
-            Sign in to load your Cloud Firestore Daily Dashboard
+            Sign in to see your plan
           </h2>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-            Your Morning Cold Review cards, Evening Study Missions, Rollover queue, and Deadline schedules sync securely per student account.
+            Your reviews, missions, and deadlines are saved to your Google account.
           </p>
         </div>
       ) : (
         <>
+          {isEmptyWorkspace ? (
+            <section className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
+              <h2 className="text-base font-semibold text-white">Welcome to Cadence</h2>
+              <p className="mt-1 text-sm text-zinc-400">
+                Three steps and you&rsquo;re set up.
+              </p>
+              <ol className="mt-4 space-y-3 text-sm">
+                <li className="flex gap-3">
+                  <span className="w-4 shrink-0 text-zinc-500">1.</span>
+                  <span className="text-zinc-300">
+                    Add a deadline: a quiz, exam, or assignment and the date it&rsquo;s due.
+                  </span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="w-4 shrink-0 text-zinc-500">2.</span>
+                  <span className="text-zinc-300">
+                    Your study plan builds itself, working backward from that date.
+                  </span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="w-4 shrink-0 text-zinc-500">3.</span>
+                  <span className="text-zinc-300">
+                    Open a mission each evening and your tutor takes it from there. The first
+                    time, you&rsquo;ll paste a free Gemini key, which takes about two minutes.
+                  </span>
+                </li>
+              </ol>
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+                <a
+                  href="#deadlines"
+                  className="inline-flex items-center justify-center rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white"
+                >
+                  Add a deadline
+                </a>
+                <Link
+                  href="/deadlines"
+                  className="inline-flex items-center justify-center rounded-lg border border-[#27272A] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white"
+                >
+                  Import from Google Calendar or Classroom
+                </Link>
+              </div>
+            </section>
+          ) : null}
+
           {/* Top Section: Standalone Morning Cold Review Cards */}
           <ColdReviewSection
             coldReviews={coldReviews}
@@ -519,32 +664,54 @@ export default function DailyDashboardPage() {
             </div>
 
             <aside className="space-y-4">
+              <RecentSessions />
+              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
+                <h2 className="text-sm font-medium text-white">Your week</h2>
+                <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+                  <div>
+                    <p className="text-2xl font-semibold tabular-nums text-white">
+                      {progress.streak}
+                    </p>
+                    <p className="mt-0.5 text-xs text-zinc-500">day streak</p>
+                  </div>
+                  <div>
+                    <p className="text-2xl font-semibold tabular-nums text-white">
+                      {progress.weekDone}
+                    </p>
+                    <p className="mt-0.5 text-xs text-zinc-500">done this week</p>
+                  </div>
+                  <div>
+                    <p className="text-2xl font-semibold tabular-nums text-white">
+                      {progress.weakFixed}
+                    </p>
+                    <p className="mt-0.5 text-xs text-zinc-500">weak spots fixed</p>
+                  </div>
+                </div>
+              </div>
+
               <div className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
                 <div className="mb-3 flex items-center gap-2">
                   <ShieldAlert className="h-4 w-4 text-zinc-400" />
-                  <h2 className="text-sm font-medium text-white">Finals Boss Recall</h2>
+                  <h2 className="text-sm font-medium text-white">Spaced recall</h2>
                 </div>
                 <p className="text-xs leading-relaxed text-zinc-400">
-                  Every Quiz, Exam, and Final automatically schedules{" "}
-                  <span className="font-mono tabular-nums text-zinc-200">+14d</span> and{" "}
-                  <span className="font-mono tabular-nums text-zinc-200">+30d</span> spaced recall
-                  tasks targeting active weakness logs.
+                  Every quiz, exam, and final adds recall sessions 14 and 30 days later, aimed at the mistakes you haven&rsquo;t fixed yet.
                 </p>
                 <div className="mt-4 space-y-2 border-t border-[#27272A] pt-3 text-xs">
                   <div className="flex items-center justify-between text-zinc-400">
-                    <span>+14-Day Boss Recall</span>
+                    <span>Recall at +14 days</span>
                     <span className="font-mono tabular-nums text-zinc-200">
                       {recallCounts.recall14} queued
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-zinc-400">
-                    <span>+30-Day Boss Recall</span>
+                    <span>Recall at +30 days</span>
                     <span className="font-mono tabular-nums text-zinc-200">
                       {recallCounts.recall30} queued
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-zinc-400">
-                    <span>Active Weakness Logs</span>
+                    <span>Open weak spots</span>
                     <span className="font-mono tabular-nums text-zinc-200">
                       {activeWeaknessLogs.filter((w) => !w.resolved).length} open
                     </span>
@@ -555,6 +722,7 @@ export default function DailyDashboardPage() {
           </div>
 
           {/* Deadlines with Inline "Postpone Exam" Date Picker */}
+          <div id="deadlines" className="scroll-mt-20">
           <DeadlinesPostponeSection
             deadlines={activeDeadlines}
             courses={activeCourses}
@@ -562,12 +730,13 @@ export default function DailyDashboardPage() {
             tasks={activeTasks}
             today={today}
             postponingId={postponingId}
-            deletingId={null}
+            deletingId={deletingId}
             onPostponeDeadline={handlePostponeDeadline}
-            onScheduleTbdDeadline={async () => {}}
-            onDeleteDeadline={async () => {}}
+            onScheduleTbdDeadline={handleScheduleTbdDeadline}
+            onDeleteDeadline={handleDeleteDeadline}
             onCreateDeadline={handleCreateDeadline}
           />
+          </div>
         </>
       )}
     </div>
