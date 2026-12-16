@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -11,11 +11,21 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { friendlyError } from "@/lib/friendlyError";
+import { applyAutoColdReviewChanges, planAutoColdReviews } from "@/lib/autoColdReview";
+import { pickCourseColor } from "@/lib/courseColors";
+import {
+  describeSyncResult,
+  GoogleSyncError,
+  syncGoogleCalendarAndClassroom,
+} from "@/lib/googleSync";
+import { markSynced, useLastSynced } from "@/lib/syncState";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { ColdReviewSection } from "@/components/dashboard/ColdReviewSection";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { EveningMissionsSection } from "@/components/dashboard/EveningMissionsSection";
 import { RecentSessions } from "@/components/dashboard/RecentSessions";
+import { TodayPlan } from "@/components/dashboard/TodayPlan";
+import { UpcomingPlan } from "@/components/dashboard/UpcomingPlan";
 import {
   createColdReviewTask,
   createDeadlineWithSchedule,
@@ -41,9 +51,6 @@ import {
   type DeadlineType,
   type ScheduleWarning,
 } from "@/lib/scheduler";
-
-// Muted tones for newly created classes, picked in rotation.
-const COURSE_COLORS = ["#84A98C", "#C98B6B", "#7C93B8", "#C9B77C", "#A58AA8"];
 
 const subscribeNoop = () => () => {};
 
@@ -72,6 +79,8 @@ export default function DailyDashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const today = useTodayIsoDate();
   const todayLabel = useTodayLabel();
+  const lastSynced = useLastSynced(user?.uid);
+  const autoReviewAttempts = useRef<Set<string>>(new Set());
 
   const [courses, setCourses] = useState<CourseRecord[]>([]);
   const [deadlines, setDeadlines] = useState<DeadlineRecord[]>([]);
@@ -84,6 +93,7 @@ export default function DailyDashboardPage() {
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [postponingId, setPostponingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -116,6 +126,38 @@ export default function DailyDashboardPage() {
     };
   }, [user]);
 
+  // Plan automatic Morning Cold Reviews from the study schedule (adds or removes review cards only).
+  useEffect(() => {
+    if (!user || loadedUid !== user.uid) return;
+    const plan = planAutoColdReviews({ deadlines, tasks, weaknessLogs, today });
+
+    const toCreate = plan.toCreate.filter(
+      (r) => !autoReviewAttempts.current.has(`c:${r.id}`)
+    );
+    const toDelete = plan.toDelete.filter(
+      (id) => !autoReviewAttempts.current.has(`d:${id}`)
+    );
+    if (toCreate.length === 0 && toDelete.length === 0) return;
+
+    toCreate.forEach((r) => autoReviewAttempts.current.add(`c:${r.id}`));
+    toDelete.forEach((id) => autoReviewAttempts.current.add(`d:${id}`));
+
+    applyAutoColdReviewChanges(user.uid, { toCreate, toDelete })
+      .then(() => {
+        setTasks((prev) => {
+          const removed = new Set(toDelete);
+          const have = new Set(prev.map((t) => t.id));
+          return [
+            ...prev.filter((t) => !removed.has(t.id)),
+            ...toCreate.filter((r) => !have.has(r.id)),
+          ];
+        });
+      })
+      .catch(() => {
+        // Reviews are a bonus; if saving fails the rest of the plan still works.
+      });
+  }, [user, loadedUid, deadlines, tasks, weaknessLogs, today]);
+
   const loadingData = Boolean(user) && loadedUid !== user?.uid;
   const activeCourses = useMemo(() => (user ? courses : []), [user, courses]);
   const activeDeadlines = useMemo(() => (user ? deadlines : []), [user, deadlines]);
@@ -137,7 +179,8 @@ export default function DailyDashboardPage() {
         (t) =>
           t.task_type === "COLD_REVIEW" &&
           t.status !== "ROLLED_OVER" &&
-          (t.scheduled_date === today || t.status === "PENDING")
+          (t.scheduled_date === today ||
+            (t.status === "PENDING" && t.scheduled_date < today))
       ),
     [activeTasks, today]
   );
@@ -161,6 +204,18 @@ export default function DailyDashboardPage() {
       recall30: active.filter((t) => t.stage_name.startsWith("30-Day")).length,
     };
   }, [activeTasks]);
+
+  // Evening tasks from earlier days that were never finished
+  const missedCount = useMemo(
+    () =>
+      activeTasks.filter(
+        (t) =>
+          t.status === "PENDING" &&
+          isEveningTask(t) &&
+          diffDays(t.scheduled_date, today) > 0
+      ).length,
+    [activeTasks, today]
+  );
 
   // Simple progress numbers for the "Your week" card
   const progress = useMemo(() => {
@@ -360,7 +415,7 @@ export default function DailyDashboardPage() {
       const course: CourseRecord = existingCourse ?? {
         id: `course_${Date.now()}`,
         name: payload.courseName,
-        color: COURSE_COLORS[courses.length % COURSE_COLORS.length],
+        color: pickCourseColor(courses.length),
         active_school_year: "2026-2027",
         recommended_gem: payload.recommendedGem,
         created_at: now,
@@ -452,6 +507,41 @@ export default function DailyDashboardPage() {
       setErrorBanner(friendlyError(err, "Couldn't set that date. Please try again."));
     } finally {
       setPostponingId(null);
+    }
+  };
+
+  const handleSyncGoogle = async () => {
+    if (!user) return;
+    setSyncing(true);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const result = await syncGoogleCalendarAndClassroom({
+        uid: user.uid,
+        loginHint: user.email,
+        today,
+        courses,
+        deadlines,
+        tasks,
+        weaknessLogs,
+      });
+      setCourses(result.courses);
+      setDeadlines(
+        [...result.deadlines].sort((a, b) =>
+          (a.due_date || "").localeCompare(b.due_date || "")
+        )
+      );
+      setTasks(result.tasks);
+      markSynced(user.uid);
+      setStatusBanner(describeSyncResult(result));
+    } catch (err) {
+      setErrorBanner(
+        err instanceof GoogleSyncError
+          ? err.message
+          : friendlyError(err, "Couldn't sync with Google. Please try again.")
+      );
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -599,7 +689,21 @@ export default function DailyDashboardPage() {
         </div>
       ) : (
         <>
-          {isEmptyWorkspace ? (
+                    <TodayPlan
+            coldReviews={coldReviews}
+            todayMissions={todayEveningMissions}
+            allTasks={activeTasks}
+            courseMap={courseMap}
+            today={today}
+            missedCount={missedCount}
+            syncing={syncing}
+            rollingOver={rollingOver}
+            lastSynced={lastSynced}
+            onSync={() => void handleSyncGoogle()}
+            onRollover={() => void handleMissedTodayRollover()}
+          />
+
+{isEmptyWorkspace ? (
             <section className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
               <h2 className="text-base font-semibold text-white">Welcome to Cadence</h2>
               <p className="mt-1 text-sm text-zinc-400">
@@ -654,16 +758,37 @@ export default function DailyDashboardPage() {
 
           {/* Main Grid: Evening Study Missions Grouped by Class + Finals Recall Sidebar */}
           <div className="grid gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2">
+            <div className="space-y-6 lg:col-span-2">
               <EveningMissionsSection
                 todayMissions={todayEveningMissions}
                 courseMap={courseMap}
                 busyTaskId={busyTaskId}
                 onToggleStatus={handleToggleTaskStatus}
               />
+              <UpcomingPlan
+                tasks={activeTasks}
+                deadlines={activeDeadlines}
+                courseMap={courseMap}
+                today={today}
+              />
+            <div id="deadlines" className="scroll-mt-20">
+          <DeadlinesPostponeSection
+            deadlines={activeDeadlines}
+            courses={activeCourses}
+            courseMap={courseMap}
+            tasks={activeTasks}
+            today={today}
+            postponingId={postponingId}
+            deletingId={deletingId}
+            onPostponeDeadline={handlePostponeDeadline}
+            onScheduleTbdDeadline={handleScheduleTbdDeadline}
+            onDeleteDeadline={handleDeleteDeadline}
+            onCreateDeadline={handleCreateDeadline}
+          />
+          </div>
             </div>
 
-            <aside className="space-y-4">
+            <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
               <RecentSessions />
               <div className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
                 <h2 className="text-sm font-medium text-white">Your week</h2>
@@ -721,22 +846,6 @@ export default function DailyDashboardPage() {
             </aside>
           </div>
 
-          {/* Deadlines with Inline "Postpone Exam" Date Picker */}
-          <div id="deadlines" className="scroll-mt-20">
-          <DeadlinesPostponeSection
-            deadlines={activeDeadlines}
-            courses={activeCourses}
-            courseMap={courseMap}
-            tasks={activeTasks}
-            today={today}
-            postponingId={postponingId}
-            deletingId={deletingId}
-            onPostponeDeadline={handlePostponeDeadline}
-            onScheduleTbdDeadline={handleScheduleTbdDeadline}
-            onDeleteDeadline={handleDeleteDeadline}
-            onCreateDeadline={handleCreateDeadline}
-          />
-          </div>
         </>
       )}
     </div>

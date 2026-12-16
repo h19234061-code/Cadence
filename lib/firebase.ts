@@ -35,11 +35,30 @@ const app = getFirebaseApp();
 const auth: Auth | null = app ? getAuth(app) : null;
 const db: Firestore | null = app ? getFirestore(app) : null;
 
+// Regular sign-in (unchanged).
 const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope("https://www.googleapis.com/auth/calendar.readonly");
 googleProvider.setCustomParameters({
   prompt: "select_account",
 });
+
+// Used only when the person taps Sync. It asks for everything the sync reads:
+// Calendar events plus Classroom courses and the student's own coursework.
+const syncProvider = new GoogleAuthProvider();
+syncProvider.addScope("https://www.googleapis.com/auth/calendar.readonly");
+syncProvider.addScope("https://www.googleapis.com/auth/classroom.courses.readonly");
+syncProvider.addScope("https://www.googleapis.com/auth/classroom.coursework.me.readonly");
+
+type TokenResponseCarrier = { _tokenResponse?: { oauthAccessToken?: string } };
+
+function extractAccessToken(result: UserCredential): string | null {
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  return (
+    credential?.accessToken ??
+    (result as unknown as TokenResponseCarrier)._tokenResponse?.oauthAccessToken ??
+    null
+  );
+}
 
 /**
  * Triggers Firebase Google Sign-In via popup and captures the Google OAuth Access Token for Calendar / Classroom sync.
@@ -49,9 +68,25 @@ export async function signInWithGoogle(): Promise<{ userCredential: UserCredenti
     throw new Error("Firebase Auth is not initialized. Check your .env.local Firebase configuration.");
   }
   const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  const accessToken = credential?.accessToken ?? (result as any)._tokenResponse?.oauthAccessToken ?? null;
-  return { userCredential: result, accessToken };
+  return { userCredential: result, accessToken: extractAccessToken(result) };
+}
+
+/**
+ * Re-authorizes the same Google account for Calendar + Classroom access when syncing.
+ * Passing the person's email as a login hint skips the account chooser, so the
+ * Google window usually opens and closes by itself.
+ */
+export async function signInForGoogleSync(
+  loginHint?: string
+): Promise<{ userCredential: UserCredential; accessToken: string | null }> {
+  if (!auth) {
+    throw new Error("Firebase Auth is not initialized. Check your .env.local Firebase configuration.");
+  }
+  syncProvider.setCustomParameters(
+    loginHint ? { login_hint: loginHint } : { prompt: "select_account" }
+  );
+  const result = await signInWithPopup(auth, syncProvider);
+  return { userCredential: result, accessToken: extractAccessToken(result) };
 }
 
 /**

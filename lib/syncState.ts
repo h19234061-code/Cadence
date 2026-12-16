@@ -1,0 +1,42 @@
+import { useSyncExternalStore } from "react";
+
+/**
+ * "Last synced" is stored only on this device (localStorage), so it adds nothing to Firestore.
+ */
+const EVENT = "cadence-last-sync-change";
+const keyFor = (uid: string) => `cadence_last_sync_${uid}`;
+
+function subscribe(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(EVENT, onChange);
+  };
+}
+
+export function markSynced(uid: string) {
+  try {
+    window.localStorage.setItem(keyFor(uid), new Date().toISOString());
+  } catch {
+    // Storage can be unavailable (private mode); the label just won't persist.
+  }
+  window.dispatchEvent(new Event(EVENT));
+}
+
+/** ISO timestamp of the last successful sync on this device, or null. */
+export function useLastSynced(uid: string | undefined): string | null {
+  const value = useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!uid) return "";
+      try {
+        return window.localStorage.getItem(keyFor(uid)) ?? "";
+      } catch {
+        return "";
+      }
+    },
+    () => ""
+  );
+  return value || null;
+}
