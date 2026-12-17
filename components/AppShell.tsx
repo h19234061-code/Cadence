@@ -11,6 +11,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Settings,
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
@@ -138,6 +139,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     </div>
   );
 
+  const settingsLink = (
+    <Link
+      href="/settings"
+      onClick={() => setMobileMenuOpen(false)}
+      className="mb-1 flex items-center gap-2 px-3 py-1.5 text-xs text-zinc-500 transition-colors hover:text-zinc-200"
+    >
+      <Settings className="h-3.5 w-3.5" />
+      Settings
+    </Link>
+  );
+
   const feedbackLink = FEEDBACK_URL ? (
     <a
       href={FEEDBACK_URL}
@@ -164,7 +176,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           <div className="flex-1 overflow-y-auto">{renderNavLinks()}</div>
 
-          <div className="mt-4">{feedbackLink}{renderAuthPanel()}</div>
+          <div className="mt-4">{settingsLink}{feedbackLink}{renderAuthPanel()}</div>
         </aside>
 
         {/* Main Column */}
@@ -203,7 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {mobileMenuOpen ? (
             <div className="border-b border-[#27272A] bg-[#09090B] p-4 lg:hidden">
               {renderNavLinks(() => setMobileMenuOpen(false))}
-              <div className="mt-4">{feedbackLink}{renderAuthPanel()}</div>
+              <div className="mt-4">{settingsLink}{feedbackLink}{renderAuthPanel()}</div>
             </div>
           ) : null}
 

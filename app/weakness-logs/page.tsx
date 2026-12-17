@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Circle, Loader2, Compass } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { friendlyError } from "@/lib/friendlyError";
+import { fetchCoursesLite } from "@/lib/tutorContext";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import {
   fetchWeaknessLogs,
@@ -33,14 +34,19 @@ export default function WeaknessLogsPage() {
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [courseNames, setCourseNames] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    fetchWeaknessLogs(user.uid)
-      .then((items) => {
+    Promise.all([
+      fetchWeaknessLogs(user.uid),
+      fetchCoursesLite(user.uid).catch(() => []),
+    ])
+      .then(([items, courseList]) => {
         if (cancelled) return;
         setLogs(items);
+        setCourseNames(new Map(courseList.map((c) => [c.id, c.name])));
         setErrorBanner(null);
         setLoadedUid(user.uid);
       })
@@ -182,6 +188,10 @@ export default function WeaknessLogsPage() {
                     )}
                   </button>
                 </div>
+
+                {courseNames.get(log.course_id) ? (
+                  <p className="mt-0.5 text-xs text-zinc-500">{courseNames.get(log.course_id)}</p>
+                ) : null}
 
                 <p className="mt-2 text-xs leading-relaxed text-zinc-400">
                   {log.mistake_explanation}

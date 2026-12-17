@@ -20,6 +20,9 @@ export function friendlyError(
   ) {
     return "You don't have access to that data. Try signing out and back in.";
   }
+  if (code.includes("not-found") || message.includes("no document to update")) {
+    return "That item was rebuilt or removed, probably by a sync. Go back to Today to find the current version.";
+  }
   if (code.includes("unauthenticated")) {
     return "Your session expired. Please sign in again.";
   }

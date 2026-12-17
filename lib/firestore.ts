@@ -6,6 +6,7 @@ import {
   setDoc,
   updateDoc,
   writeBatch,
+  type DocumentReference,
   type Firestore,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -78,6 +79,50 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return cleaned;
 }
 
+// Firestore rejects a batch of more than 500 writes. Stay safely under that.
+const MAX_BATCH_OPS = 450;
+
+type PendingOp =
+  | { kind: "set"; ref: DocumentReference; data: Record<string, unknown> }
+  | { kind: "delete"; ref: DocumentReference };
+
+/**
+ * Same set/delete/commit shape as a Firestore write batch, but commits in several
+ * batches when there are many writes, so a long-running account can never hit the limit.
+ */
+function createChunkedBatch(firestore: Firestore) {
+  const ops: PendingOp[] = [];
+  return {
+    set(ref: DocumentReference, data: Record<string, unknown>) {
+      ops.push({ kind: "set", ref, data });
+    },
+    delete(ref: DocumentReference) {
+      ops.push({ kind: "delete", ref });
+    },
+    async commit(): Promise<void> {
+      for (let start = 0; start < ops.length; start += MAX_BATCH_OPS) {
+        const batch = writeBatch(firestore);
+        for (const op of ops.slice(start, start + MAX_BATCH_OPS)) {
+          if (op.kind === "set") {
+            batch.set(op.ref, op.data);
+          } else {
+            batch.delete(op.ref);
+          }
+        }
+        await batch.commit();
+      }
+    },
+  };
+}
+
+/** Everything about a task except its timestamps, used to skip rewriting unchanged tasks. */
+function taskFingerprint(task: StudyTask): string {
+  const entries = Object.entries(task as unknown as Record<string, unknown>)
+    .filter(([key, value]) => key !== "created_at" && key !== "updated_at" && value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
 function sortDeadlinesList(items: DeadlineRecord[]): DeadlineRecord[] {
   return [...items].sort((a, b) => {
     const aTbd = Boolean(a.is_tbd || !a.due_date);
@@ -148,17 +193,19 @@ export async function updateStudyTaskStatus(
 
 /**
  * Persists a complete diff of study tasks (deleting removed IDs and upserting current tasks)
- * along with an optional updated deadline document in a single Firestore batch.
+ * along with an optional updated deadline document. Writes are split into several batches when
+ * there are many, and when `previousTasks` is given, tasks that did not change are not rewritten.
  */
 export async function syncScheduleChanges(params: {
   uid: string;
   previousTaskIds: string[];
+  previousTasks?: StudyTaskRecord[];
   nextTasks: StudyTask[];
   updatedDeadline?: DeadlineRecord;
 }): Promise<StudyTaskRecord[]> {
-  const { uid, previousTaskIds, nextTasks, updatedDeadline } = params;
+  const { uid, previousTaskIds, previousTasks, nextTasks, updatedDeadline } = params;
   const firestore = requireDb();
-  const batch = writeBatch(firestore);
+  const batch = createChunkedBatch(firestore);
   const now = new Date().toISOString();
 
   const nextIdSet = new Set(nextTasks.map((t) => t.id));
@@ -168,7 +215,13 @@ export async function syncScheduleChanges(params: {
     }
   }
 
+  const previousById = new Map((previousTasks ?? []).map((t) => [t.id, t]));
+
   const stampedTasks: StudyTaskRecord[] = nextTasks.map((task) => {
+    const prev = previousById.get(task.id);
+    if (prev && taskFingerprint(prev) === taskFingerprint(task)) {
+      return prev;
+    }
     const existingTimestamps = task as Partial<StudyTaskRecord>;
     const record: StudyTaskRecord = {
       ...task,
@@ -234,7 +287,7 @@ export async function createColdReviewTask(params: {
     updated_at: now,
   };
 
-  const batch = writeBatch(firestore);
+  const batch = createChunkedBatch(firestore);
   batch.set(ref, stripUndefined(task as unknown as Record<string, unknown>));
   await batch.commit();
   return task;
@@ -281,7 +334,7 @@ export async function createDeadlineWithSchedule(params: {
     updated_at: now,
   };
 
-  const batch = writeBatch(firestore);
+  const batch = createChunkedBatch(firestore);
   if (params.isNewCourse) {
     batch.set(
       doc(firestore, "users", params.uid, "courses", params.course.id),
@@ -312,7 +365,13 @@ export async function createDeadlineWithSchedule(params: {
     }
   }
 
+  const existingById = new Map(params.existingTasks.map((t) => [t.id, t]));
+
   const stampedTasks: StudyTaskRecord[] = scheduled.tasks.map((task) => {
+    const prev = existingById.get(task.id);
+    if (prev && taskFingerprint(prev) === taskFingerprint(task)) {
+      return prev; // unchanged, so there is nothing to rewrite
+    }
     const existing = task as Partial<StudyTaskRecord>;
     const record: StudyTaskRecord = {
       ...task,
@@ -366,6 +425,7 @@ export async function scheduleTbdDeadline(params: {
   const savedTasks = await syncScheduleChanges({
     uid: params.uid,
     previousTaskIds: params.existingTasks.map((t) => t.id),
+    previousTasks: params.existingTasks,
     nextTasks: scheduled.tasks,
     updatedDeadline,
   });
@@ -382,7 +442,7 @@ export async function deleteDeadlineAndTasks(params: {
   existingTasks: StudyTaskRecord[];
 }): Promise<StudyTaskRecord[]> {
   const firestore = requireDb();
-  const batch = writeBatch(firestore);
+  const batch = createChunkedBatch(firestore);
   batch.delete(doc(firestore, "users", params.uid, "deadlines", params.deadlineId));
 
   const remainingTasks: StudyTaskRecord[] = [];
@@ -570,7 +630,7 @@ export async function seedSampleStudyData(
     updated_at: now,
   }));
 
-  const batch = writeBatch(firestore);
+  const batch = createChunkedBatch(firestore);
   for (const c of courses) {
     batch.set(
       doc(firestore, "users", uid, "courses", c.id),
@@ -717,7 +777,7 @@ export async function addWeaknessLogs(params: {
 }): Promise<WeaknessLogRecord[]> {
   if (params.entries.length === 0) return [];
   const firestore = requireDb();
-  const batch = writeBatch(firestore);
+  const batch = createChunkedBatch(firestore);
   const now = new Date().toISOString();
 
   const created: WeaknessLogRecord[] = params.entries.map((entry) => {

@@ -35,7 +35,7 @@ export function AuthStatusBanner() {
           {authError
             ? authError
             : isConfigured
-            ? "Use your Google account to sync your courses, deadlines, and tutor sessions."
+            ? "Use your Google account to sync your courses, deadlines, and tutor sessions. Google may warn that Cadence isn't verified: tap Advanced, then Continue."
             : "Firebase keys are missing, so sign-in is unavailable."}
         </p>
       </div>

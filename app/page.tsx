@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Database,
@@ -18,12 +17,16 @@ import {
   GoogleSyncError,
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
+import { addIgnoredEventIds, eventIdsToIgnore } from "@/lib/settings";
 import { markSynced, useLastSynced } from "@/lib/syncState";
+import { tutorHrefForTask } from "@/lib/taskLinks";
+import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { ColdReviewSection } from "@/components/dashboard/ColdReviewSection";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { EveningMissionsSection } from "@/components/dashboard/EveningMissionsSection";
 import { RecentSessions } from "@/components/dashboard/RecentSessions";
+import { FirstRunChecklist } from "@/components/dashboard/FirstRunChecklist";
 import { TodayPlan } from "@/components/dashboard/TodayPlan";
 import { UpcomingPlan } from "@/components/dashboard/UpcomingPlan";
 import {
@@ -47,33 +50,9 @@ import {
   isEveningTask,
   rescheduleDeadline,
   rolloverMissedTasks,
-  toCalendarDate,
   type DeadlineType,
   type ScheduleWarning,
 } from "@/lib/scheduler";
-
-const subscribeNoop = () => () => {};
-
-function useTodayIsoDate(): string {
-  return useSyncExternalStore(
-    subscribeNoop,
-    () => toCalendarDate(new Date()),
-    () => "2026-12-14"
-  );
-}
-
-function useTodayLabel(): string {
-  return useSyncExternalStore(
-    subscribeNoop,
-    () =>
-      new Intl.DateTimeFormat("en-US", {
-        weekday: "long",
-        month: "short",
-        day: "numeric",
-      }).format(new Date()),
-    () => "Today"
-  );
-}
 
 export default function DailyDashboardPage() {
   const { user, loading: authLoading } = useAuth();
@@ -205,6 +184,14 @@ export default function DailyDashboardPage() {
     };
   }, [activeTasks]);
 
+  // Earliest unfinished study task, used by the setup checklist
+  const firstTaskHref = useMemo(() => {
+    const first = activeTasks
+      .filter((t) => t.status === "PENDING" && t.task_type !== "COLD_REVIEW")
+      .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date))[0];
+    return first ? tutorHrefForTask(first, courseMap.get(first.course_id)?.name) : null;
+  }, [activeTasks, courseMap]);
+
   // Evening tasks from earlier days that were never finished
   const missedCount = useMemo(
     () =>
@@ -330,6 +317,7 @@ export default function DailyDashboardPage() {
       const saved = await syncScheduleChanges({
         uid: user.uid,
         previousTaskIds: tasks.map((t) => t.id),
+        previousTasks: tasks,
         nextTasks: result.tasks,
       });
 
@@ -376,6 +364,7 @@ export default function DailyDashboardPage() {
       const savedTasks = await syncScheduleChanges({
         uid: user.uid,
         previousTaskIds: tasks.map((t) => t.id),
+        previousTasks: tasks,
         nextTasks: rebuilt.tasks,
         updatedDeadline,
       });
@@ -468,7 +457,16 @@ export default function DailyDashboardPage() {
       });
       setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
       setTasks(remaining);
-      setStatusBanner(`Deleted "${deadline.title}".`);
+      if (deadline.google_event_id) {
+        void addIgnoredEventIds(user.uid, eventIdsToIgnore(deadline.google_event_id)).catch(
+          () => {}
+        );
+      }
+      setStatusBanner(
+        deadline.google_event_id
+          ? `Deleted "${deadline.title}". Sync won't add it back.`
+          : `Deleted "${deadline.title}".`
+      );
     } catch (err) {
       setErrorBanner(friendlyError(err, "Couldn't delete that deadline. Please try again."));
     } finally {
@@ -684,7 +682,7 @@ export default function DailyDashboardPage() {
             Sign in to see your plan
           </h2>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-            Your reviews, missions, and deadlines are saved to your Google account.
+            Your reviews, missions, and deadlines are saved to your Google account. Google may warn that Cadence isn&rsquo;t verified. Tap Advanced, then Continue.
           </p>
         </div>
       ) : (
@@ -703,49 +701,13 @@ export default function DailyDashboardPage() {
             onRollover={() => void handleMissedTodayRollover()}
           />
 
-{isEmptyWorkspace ? (
-            <section className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
-              <h2 className="text-base font-semibold text-white">Welcome to Cadence</h2>
-              <p className="mt-1 text-sm text-zinc-400">
-                Three steps and you&rsquo;re set up.
-              </p>
-              <ol className="mt-4 space-y-3 text-sm">
-                <li className="flex gap-3">
-                  <span className="w-4 shrink-0 text-zinc-500">1.</span>
-                  <span className="text-zinc-300">
-                    Add a deadline: a quiz, exam, or assignment and the date it&rsquo;s due.
-                  </span>
-                </li>
-                <li className="flex gap-3">
-                  <span className="w-4 shrink-0 text-zinc-500">2.</span>
-                  <span className="text-zinc-300">
-                    Your study plan builds itself, working backward from that date.
-                  </span>
-                </li>
-                <li className="flex gap-3">
-                  <span className="w-4 shrink-0 text-zinc-500">3.</span>
-                  <span className="text-zinc-300">
-                    Open a mission each evening and your tutor takes it from there. The first
-                    time, you&rsquo;ll paste a free Gemini key, which takes about two minutes.
-                  </span>
-                </li>
-              </ol>
-              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-                <a
-                  href="#deadlines"
-                  className="inline-flex items-center justify-center rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white"
-                >
-                  Add a deadline
-                </a>
-                <Link
-                  href="/deadlines"
-                  className="inline-flex items-center justify-center rounded-lg border border-[#27272A] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white"
-                >
-                  Import from Google Calendar or Classroom
-                </Link>
-              </div>
-            </section>
-          ) : null}
+<FirstRunChecklist
+            isEmpty={isEmptyWorkspace}
+            hasDeadlines={activeDeadlines.length > 0}
+            syncing={syncing}
+            onSync={() => void handleSyncGoogle()}
+            firstTaskHref={firstTaskHref}
+          />
 
           {/* Top Section: Standalone Morning Cold Review Cards */}
           <ColdReviewSection

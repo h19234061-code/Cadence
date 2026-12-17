@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
@@ -19,6 +20,7 @@ import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { GeminiKeySteps } from "@/components/tutor/GeminiKeySteps";
 import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
 import { friendlyError } from "@/lib/friendlyError";
+import { fetchCoursesLite, fetchTaskContext, type TaskContext } from "@/lib/tutorContext";
 import {
   NotesUploadPanel,
   type UploadedSlideAttachment,
@@ -31,6 +33,7 @@ import {
   resetChatSession,
   saveChatSession,
   toggleWeaknessLogResolved,
+  updateStudyTaskStatus,
   type ChatMessageRecord,
   type WeaknessLogRecord,
 } from "@/lib/firestore";
@@ -49,6 +52,11 @@ function TutorWorkspaceInner() {
   const geminiKey = useGeminiKey();
   const [keyError, setKeyError] = useState<string | null>(null);
   const [showKeyHelp, setShowKeyHelp] = useState(false);
+  const [taskContext, setTaskContext] = useState<TaskContext | null>(null);
+  const [courseOptions, setCourseOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [freeCourseId, setFreeCourseId] = useState("");
+  const [taskMarkedDone, setTaskMarkedDone] = useState(false);
+  const [markingDone, setMarkingDone] = useState(false);
   const searchParams = useSearchParams();
 
   const gemParam = searchParams.get("gem");
@@ -204,6 +212,27 @@ function TutorWorkspaceInner() {
     };
   }, [user, sessionId]);
 
+  // Which class and deadline this session belongs to, so mistakes are saved under the right one.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    fetchCoursesLite(user.uid)
+      .then((list) => {
+        if (!cancelled) setCourseOptions(list);
+      })
+      .catch(() => {});
+    if (taskIdParam) {
+      fetchTaskContext(user.uid, taskIdParam)
+        .then((ctx) => {
+          if (!cancelled) setTaskContext(ctx);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [user, taskIdParam]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, sending]);
@@ -303,7 +332,7 @@ function TutorWorkspaceInner() {
           current_streak: data.streak,
           active_mode: effectiveMode,
           notes_text: notesText,
-          messages_json: finalMessages,
+          messages_json: finalMessages.slice(-150),
           created_at: finalMessages[0]?.created_at ?? now,
           updated_at: now,
         });
@@ -311,8 +340,8 @@ function TutorWorkspaceInner() {
         if (data.weaknessLogs.length > 0) {
           const savedLogs = await addWeaknessLogs({
             uid: user.uid,
-            courseId: "general",
-            deadlineId: null,
+            courseId: taskContext?.courseId ?? (freeCourseId || "general"),
+            deadlineId: taskContext?.deadlineId ?? null,
             entries: data.weaknessLogs,
           });
           setWeaknessLogs((prev) => [...savedLogs, ...prev]);
@@ -330,6 +359,21 @@ function TutorWorkspaceInner() {
       setAttachments(outgoingAttachments);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleMarkMissionDone = async () => {
+    if (!user || !taskIdParam) return;
+    setMarkingDone(true);
+    setErrorBanner(null);
+    try {
+      await updateStudyTaskStatus(user.uid, taskIdParam, "COMPLETED");
+      setTaskMarkedDone(true);
+      setAutoSaveToast("Mission marked done.");
+    } catch (err) {
+      setErrorBanner(friendlyError(err, "Couldn't mark that done. Please try again."));
+    } finally {
+      setMarkingDone(false);
     }
   };
 
@@ -427,6 +471,16 @@ function TutorWorkspaceInner() {
       }
     }
   };
+
+  const missionDone = taskMarkedDone || taskContext?.status === "COMPLETED";
+  const clearedLevel =
+    !missionDone &&
+    taskContext !== null &&
+    taskContext.levelTarget !== null &&
+    taskContext.levelUnits > 0 &&
+    currentLevel > taskContext.levelTarget
+      ? taskContext.levelTarget
+      : null;
 
   // Still rendering on the server: wait instead of flashing the setup screen.
   if (geminiKey === null) {
@@ -616,6 +670,58 @@ function TutorWorkspaceInner() {
           ))}
         </div>
       </div>
+
+      {taskIdParam ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#27272A] bg-[#111114] px-4 py-3">
+          <p className="text-xs text-zinc-300">
+            {missionDone
+              ? "Mission done. Nice work."
+              : clearedLevel !== null
+              ? `You cleared Level ${clearedLevel}. Ready to call this mission done?`
+              : stageParam
+              ? `Working on: ${stageParam}`
+              : "Working on a mission"}
+          </p>
+          {missionDone ? (
+            <Link
+              href="/"
+              className="rounded-lg border border-[#27272A] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white"
+            >
+              Back to Today
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={markingDone || !user}
+              onClick={() => void handleMarkMissionDone()}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                clearedLevel !== null
+                  ? "bg-zinc-100 text-zinc-950 hover:bg-white"
+                  : "border border-[#27272A] text-zinc-200 hover:bg-[#18181B] hover:text-white"
+              }`}
+            >
+              {markingDone ? "Saving..." : "Mark mission done"}
+            </button>
+          )}
+        </div>
+      ) : courseOptions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+          <label htmlFor="practice-class">Practicing for</label>
+          <select
+            id="practice-class"
+            value={freeCourseId}
+            onChange={(e) => setFreeCourseId(e.target.value)}
+            className="rounded-lg border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+          >
+            <option value="">No specific class</option>
+            {courseOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       {showKeyHelp ? (
         <section className="rounded-xl border border-[#27272A] bg-[#111114] p-5">

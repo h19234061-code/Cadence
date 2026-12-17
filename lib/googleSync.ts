@@ -9,6 +9,7 @@ import {
 import type { GemName } from "@/lib/gems";
 import { pickCourseColor } from "@/lib/courseColors";
 import { toCalendarDate, type DeadlineType } from "@/lib/scheduler";
+import { fetchSyncPreferences } from "@/lib/settings";
 
 const CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3";
 const CLASSROOM_API_BASE = "https://classroom.googleapis.com/v1";
@@ -67,11 +68,12 @@ function mentionsOldSchoolYear(lower: string, now: Date = new Date()): boolean {
   return years.some((year) => year < schoolYearStart);
 }
 
-function shouldSkipName(text: string): boolean {
+function shouldSkipName(text: string, extraKeywords: string[] = []): boolean {
   const lower = text.toLowerCase();
   return (
     SKIP_KEYWORDS.some((word) => lower.includes(word)) ||
     PERSONAL_SKIP_KEYWORDS.some((word) => lower.includes(word)) ||
+    extraKeywords.some((word) => lower.includes(word)) ||
     mentionsOldSchoolYear(lower)
   );
 }
@@ -129,11 +131,28 @@ function classifyTitle(
 
 // -------------------------------------------------------------------- errors
 
+/** True when Cadence was opened from the iPhone/Android Home Screen instead of the browser. */
+function isStandaloneApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return nav.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+}
+
 function describeAuthError(err: unknown): string {
   const code =
     typeof err === "object" && err !== null && "code" in err
       ? String((err as { code?: unknown }).code)
       : "";
+  const popupProblem = [
+    "auth/popup-blocked",
+    "auth/popup-closed-by-user",
+    "auth/cancelled-popup-request",
+    "auth/operation-not-supported-in-this-environment",
+    "auth/web-storage-unsupported",
+  ].includes(code);
+  if (popupProblem && isStandaloneApp()) {
+    return "Google can't open its sign-in window from the Home Screen app on some phones. Open Cadence in Safari, tap Sync there, then come back here.";
+  }
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
     return "The Google window closed before it finished. Tap Sync and try again.";
   }
@@ -218,6 +237,17 @@ export async function syncGoogleCalendarAndClassroom(
     );
   }
 
+  // The person's own "skip these" words and the items they deleted before.
+  let userKeywords: string[] = [];
+  let ignoredIds = new Set<string>();
+  try {
+    const prefs = await fetchSyncPreferences(uid);
+    userKeywords = prefs.ignore_keywords.map((word) => word.toLowerCase());
+    ignoredIds = new Set(prefs.ignored_event_ids);
+  } catch {
+    // Without preferences the sync still runs with the default filters.
+  }
+
   const listRes = await googleGet(`${CALENDAR_API_BASE}/users/me/calendarList`, token);
   if (!listRes.ok) {
     throw new GoogleSyncError(describeApiFailure(listRes.status, "Google Calendar"));
@@ -261,7 +291,7 @@ export async function syncGoogleCalendarAndClassroom(
   for (const cal of calendars) {
     const calId = cal.id;
     const calSummary = (cal.summary ?? "").trim();
-    if (!calId || shouldSkipName(calSummary)) continue;
+    if (!calId || shouldSkipName(calSummary, userKeywords)) continue;
 
     const eventsRes = await googleGet(
       `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
@@ -277,13 +307,14 @@ export async function syncGoogleCalendarAndClassroom(
       items?: Array<{
         id?: string;
         summary?: string;
+        recurringEventId?: string;
         start?: { dateTime?: string; date?: string };
       }>;
     };
 
     for (const ev of eventsData.items ?? []) {
       const summary = (ev.summary ?? "").trim();
-      if (!summary || shouldSkipName(summary)) continue;
+      if (!summary || shouldSkipName(summary, userKeywords)) continue;
 
       const startStr = ev.start?.dateTime ?? ev.start?.date;
       if (!startStr) continue;
@@ -292,6 +323,12 @@ export async function syncGoogleCalendarAndClassroom(
 
       const lower = summary.toLowerCase();
       const eventId = ev.id;
+      if (
+        (ev.id && ignoredIds.has(ev.id)) ||
+        (ev.recurringEventId && ignoredIds.has(ev.recurringEventId))
+      ) {
+        continue;
+      }
       const alreadyExists = nextDeadlines.some(
         (d) =>
           (eventId && d.google_event_id === eventId) ||
@@ -334,7 +371,7 @@ export async function syncGoogleCalendarAndClassroom(
     for (const gc of coursesData.courses ?? []) {
       const gcId = gc.id;
       const gcName = (gc.name ?? "").trim();
-      if (!gcId || shouldSkipName(gcName)) continue;
+      if (!gcId || shouldSkipName(gcName, userKeywords)) continue;
 
       const cwRes = await googleGet(
         `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWork?courseWorkStates=PUBLISHED`,
@@ -357,11 +394,12 @@ export async function syncGoogleCalendarAndClassroom(
 
       for (const cw of items) {
         const cwTitle = (cw.title ?? "").trim();
-        if (!cwTitle || shouldSkipName(cwTitle)) continue;
+        if (!cwTitle || shouldSkipName(cwTitle, userKeywords)) continue;
         if (cw.id && turnedIn.has(cw.id)) continue; // already handed in
 
         const lower = cwTitle.toLowerCase();
         const cwEventId = cw.id ? `gcw_${cw.id}` : undefined;
+        if (cwEventId && ignoredIds.has(cwEventId)) continue;
         const hasDate = Boolean(cw.dueDate?.year && cw.dueDate?.month && cw.dueDate?.day);
         const dueDate = hasDate
           ? `${cw.dueDate!.year}-${String(cw.dueDate!.month).padStart(2, "0")}-${String(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarClock, Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
@@ -28,11 +28,12 @@ import {
   MAX_LEVELS_PER_DAY,
   MAX_TASKS_PER_DAY,
   rescheduleDeadline,
-  toCalendarDate,
   type DeadlineType,
   type ScheduleWarning,
 } from "@/lib/scheduler";
+import { addIgnoredEventIds, eventIdsToIgnore } from "@/lib/settings";
 import { markSynced, useLastSynced } from "@/lib/syncState";
+import { useTodayIsoDate } from "@/lib/useToday";
 
 const START_WINDOWS = [
   { type: "Quiz", window: "Starts 4 days before it's due" },
@@ -50,16 +51,6 @@ const LEVEL_STAGES = [
   { day: "Day 5 on", stage: "Mixed practice and drills" },
   { day: "Night before", stage: "Practice test and a review of your weak spots" },
 ];
-
-const subscribeNoop = () => () => {};
-
-function useTodayIsoDate(): string {
-  return useSyncExternalStore(
-    subscribeNoop,
-    () => toCalendarDate(new Date()),
-    () => "2026-12-14"
-  );
-}
 
 export default function DeadlinesPage() {
   const { user } = useAuth();
@@ -139,6 +130,7 @@ export default function DeadlinesPage() {
       const savedTasks = await syncScheduleChanges({
         uid: user.uid,
         previousTaskIds: activeTasks.map((t) => t.id),
+        previousTasks: activeTasks,
         nextTasks: rebuilt.tasks,
         updatedDeadline,
       });
@@ -196,7 +188,16 @@ export default function DeadlinesPage() {
       });
       setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
       setTasks(remainingTasks);
-      setStatusBanner(`Deleted "${deadline.title}" and its tasks.`);
+      if (deadline.google_event_id) {
+        void addIgnoredEventIds(user.uid, eventIdsToIgnore(deadline.google_event_id)).catch(
+          () => {}
+        );
+      }
+      setStatusBanner(
+        deadline.google_event_id
+          ? `Deleted "${deadline.title}" and its tasks. Sync won't add it back.`
+          : `Deleted "${deadline.title}" and its tasks.`
+      );
     } catch (err) {
       setErrorBanner(friendlyError(err, "Couldn't delete that deadline. Please try again."));
     } finally {
