@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Database,
@@ -12,6 +13,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { friendlyError } from "@/lib/friendlyError";
 import { applyAutoColdReviewChanges, planAutoColdReviews } from "@/lib/autoColdReview";
 import { pickCourseColor } from "@/lib/courseColors";
+import { currentSchoolYear } from "@/lib/schoolYear";
 import {
   describeSyncResult,
   GoogleSyncError,
@@ -60,6 +62,7 @@ export default function DailyDashboardPage() {
   const todayLabel = useTodayLabel();
   const lastSynced = useLastSynced(user?.uid);
   const autoReviewAttempts = useRef<Set<string>>(new Set());
+  const lastLoadedAt = useRef(0);
 
   const [courses, setCourses] = useState<CourseRecord[]>([]);
   const [deadlines, setDeadlines] = useState<DeadlineRecord[]>([]);
@@ -85,6 +88,7 @@ export default function DailyDashboardPage() {
     fetchDashboardSnapshot(user.uid)
       .then((snap) => {
         if (cancelled) return;
+        lastLoadedAt.current = Date.now();
         setCourses(snap.courses);
         setDeadlines(snap.deadlines);
         setTasks(snap.tasks);
@@ -104,6 +108,31 @@ export default function DailyDashboardPage() {
       cancelled = true;
     };
   }, [user]);
+
+  // A Home Screen app can stay open for hours. When it comes back to the foreground after a
+  // while, pull fresh data so a sync on another device (or a new day) shows up.
+  useEffect(() => {
+    if (!user) return;
+    const uid = user.uid;
+    const refreshIfStale = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastLoadedAt.current < 10 * 60_000) return;
+      if (syncing || rollingOver || busyTaskId || postponingId || deletingId) return;
+      fetchDashboardSnapshot(uid)
+        .then((snap) => {
+          lastLoadedAt.current = Date.now();
+          setCourses(snap.courses);
+          setDeadlines(snap.deadlines);
+          setTasks(snap.tasks);
+          setWeaknessLogs(snap.weaknessLogs);
+        })
+        .catch(() => {
+          // Keep showing what is already on screen if the refresh fails.
+        });
+    };
+    document.addEventListener("visibilitychange", refreshIfStale);
+    return () => document.removeEventListener("visibilitychange", refreshIfStale);
+  }, [user, syncing, rollingOver, busyTaskId, postponingId, deletingId]);
 
   // Plan automatic Morning Cold Reviews from the study schedule (adds or removes review cards only).
   useEffect(() => {
@@ -405,7 +434,7 @@ export default function DailyDashboardPage() {
         id: `course_${Date.now()}`,
         name: payload.courseName,
         color: pickCourseColor(courses.length),
-        active_school_year: "2026-2027",
+        active_school_year: currentSchoolYear(),
         recommended_gem: payload.recommendedGem,
         created_at: now,
         updated_at: now,
@@ -683,6 +712,11 @@ export default function DailyDashboardPage() {
           </h2>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
             Your reviews, missions, and deadlines are saved to your Google account. Google may warn that Cadence isn&rsquo;t verified. Tap Advanced, then Continue.
+          </p>
+          <p className="mt-2 text-xs text-zinc-500">
+            <Link href="/privacy" className="underline underline-offset-4 hover:text-zinc-300">
+              How Cadence handles your data
+            </Link>
           </p>
         </div>
       ) : (

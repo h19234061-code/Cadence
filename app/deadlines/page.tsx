@@ -6,6 +6,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { pickCourseColor } from "@/lib/courseColors";
+import { currentSchoolYear } from "@/lib/schoolYear";
 import { friendlyError } from "@/lib/friendlyError";
 import {
   createDeadlineWithSchedule,
@@ -257,7 +258,7 @@ export default function DeadlinesPage() {
         id: `course_${Date.now()}`,
         name: payload.courseName,
         color: pickCourseColor(activeCourses.length),
-        active_school_year: "2026-2027",
+        active_school_year: currentSchoolYear(),
         recommended_gem: payload.recommendedGem,
         created_at: now,
         updated_at: now,

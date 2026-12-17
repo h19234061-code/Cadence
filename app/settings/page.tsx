@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
+import { deleteAllUserData } from "@/lib/accountData";
+import { deleteCurrentAuthUser, reauthenticateForDeletion } from "@/lib/firebase";
 import { friendlyError } from "@/lib/friendlyError";
 import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
 import {
@@ -42,6 +45,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -105,6 +110,46 @@ export default function SettingsPage() {
     }
   };
 
+  const handleDeleteEverything = async () => {
+    if (!user) return;
+    setDeleting(true);
+    setError(null);
+    setMessage(null);
+
+    // Confirm with Google first, so nothing is deleted by accident or by someone else.
+    try {
+      await reauthenticateForDeletion(user.email ?? undefined);
+    } catch {
+      setError(
+        "Couldn't confirm it's you, so nothing was deleted. Allow the Google window and try again."
+      );
+      setDeleting(false);
+      return;
+    }
+
+    try {
+      await deleteAllUserData(user.uid);
+    } catch (err) {
+      setError(friendlyError(err, "Couldn't delete everything. Please try again."));
+      setDeleting(false);
+      return;
+    }
+
+    clearGeminiKey();
+    try {
+      await deleteCurrentAuthUser();
+      setMessage("Everything was deleted, including your sign-in.");
+    } catch (err) {
+      console.error(err);
+      setMessage(
+        "Your data was deleted. Your sign-in record couldn't be removed automatically. Sign out and ask the person who runs the app to remove it."
+      );
+    } finally {
+      setConfirmDelete(false);
+      setDeleting(false);
+    }
+  };
+
   const sectionClass = "rounded-xl border border-[#27272A] bg-[#111114] p-5";
 
   return (
@@ -156,7 +201,7 @@ export default function SettingsPage() {
 
         {geminiKey === null ? null : replacingKey || geminiKey === "" ? (
           <div className="mt-4">
-            <GeminiKeySetup onSaved={() => setReplacingKey(false)} />
+            <GeminiKeySetup headingLevel={2} onSaved={() => setReplacingKey(false)} />
             {replacingKey && geminiKey !== "" ? (
               <button
                 type="button"
@@ -253,6 +298,44 @@ export default function SettingsPage() {
         </section>
       ) : null}
 
+      {user ? (
+        <section className={sectionClass}>
+          <h2 className="text-sm font-semibold text-white">Your data</h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Delete everything Cadence stores about you: classes, deadlines, your plan, tutor chats,
+            and your mistake log. It also removes your sign-in. This can&rsquo;t be undone.
+          </p>
+          {confirmDelete ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleDeleteEverything()}
+                className="rounded-lg bg-red-900/70 px-3.5 py-2 text-xs font-medium text-red-100 transition hover:bg-red-900 disabled:opacity-50"
+              >
+                {deleting ? "Deleting..." : "Yes, delete everything"}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(false)}
+                className="rounded-lg border border-[#27272A] px-3.5 py-2 text-xs text-zinc-300 transition hover:text-white disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="mt-3 rounded-lg border border-red-900/60 px-3.5 py-2 text-xs font-medium text-red-300 transition hover:bg-red-950/40"
+            >
+              Delete my data
+            </button>
+          )}
+        </section>
+      ) : null}
+
       {FEEDBACK_URL ? (
         <section className={sectionClass}>
           <h2 className="text-sm font-semibold text-white">Help</h2>
@@ -266,6 +349,14 @@ export default function SettingsPage() {
             Send feedback
           </a>
         </section>
+      ) : null}
+
+      {user ? (
+        <p className="text-xs text-zinc-500">
+          <Link href="/privacy" className="underline underline-offset-4 hover:text-zinc-200">
+            How Cadence handles your data
+          </Link>
+        </p>
       ) : null}
     </div>
   );

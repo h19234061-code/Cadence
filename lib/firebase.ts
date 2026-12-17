@@ -1,7 +1,9 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
+  deleteUser,
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut,
   type Auth,
@@ -87,6 +89,25 @@ export async function signInForGoogleSync(
   );
   const result = await signInWithPopup(auth, syncProvider);
   return { userCredential: result, accessToken: extractAccessToken(result) };
+}
+
+/**
+ * Asks the person to confirm with Google again. Firebase requires a recent sign-in
+ * before it will delete an account, and it stops anyone else from deleting yours.
+ */
+export async function reauthenticateForDeletion(loginHint?: string): Promise<void> {
+  if (!auth?.currentUser) {
+    throw new Error("Not signed in.");
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters(loginHint ? { login_hint: loginHint } : {});
+  await reauthenticateWithPopup(auth.currentUser, provider);
+}
+
+/** Removes the person's sign-in record from Firebase Auth. */
+export async function deleteCurrentAuthUser(): Promise<void> {
+  if (!auth?.currentUser) return;
+  await deleteUser(auth.currentUser);
 }
 
 /**

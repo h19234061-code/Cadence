@@ -7,9 +7,11 @@ import { GeminiKeySteps } from "@/components/tutor/GeminiKeySteps";
 interface GeminiKeySetupProps {
   error?: string | null;
   onSaved?: () => void;
+  headingLevel?: 1 | 2;
 }
 
-export function GeminiKeySetup({ error, onSaved }: GeminiKeySetupProps) {
+export function GeminiKeySetup({ error, onSaved, headingLevel = 1 }: GeminiKeySetupProps) {
+  const Heading = headingLevel === 2 ? "h2" : "h1";
   const [value, setValue] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -32,9 +34,9 @@ export function GeminiKeySetup({ error, onSaved }: GeminiKeySetupProps) {
 
   return (
     <div className="mx-auto w-full max-w-md rounded-xl border border-[#27272A] bg-[#111114] p-6">
-      <h1 className="text-lg font-semibold tracking-tight text-white">
+      <Heading className="text-lg font-semibold tracking-tight text-white">
         Connect your Gemini key
-      </h1>
+      </Heading>
       <p className="mt-2 text-sm leading-relaxed text-zinc-400">
         The tutor runs on Google&rsquo;s Gemini. Everyone uses their own free key, so
         nobody else pays for your sessions. Setup takes about two minutes and you only do

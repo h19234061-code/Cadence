@@ -8,6 +8,7 @@ import {
 } from "@/lib/firestore";
 import type { GemName } from "@/lib/gems";
 import { pickCourseColor } from "@/lib/courseColors";
+import { currentSchoolYear } from "@/lib/schoolYear";
 import { toCalendarDate, type DeadlineType } from "@/lib/scheduler";
 import { fetchSyncPreferences } from "@/lib/settings";
 
@@ -278,7 +279,7 @@ export async function syncGoogleCalendarAndClassroom(
       id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: cleanName,
       color: pickCourseColor(nextCourses.length),
-      active_school_year: "2026-2027",
+      active_school_year: currentSchoolYear(),
       recommended_gem: recommendedGem,
       created_at: stamp,
       updated_at: stamp,

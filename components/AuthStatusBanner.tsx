@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { LogIn } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 
@@ -37,6 +38,11 @@ export function AuthStatusBanner() {
             : isConfigured
             ? "Use your Google account to sync your courses, deadlines, and tutor sessions. Google may warn that Cadence isn't verified: tap Advanced, then Continue."
             : "Firebase keys are missing, so sign-in is unavailable."}
+        </p>
+        <p className="text-xs text-zinc-500">
+          <Link href="/privacy" className="underline underline-offset-4 hover:text-zinc-300">
+            How Cadence handles your data
+          </Link>
         </p>
       </div>
       <button

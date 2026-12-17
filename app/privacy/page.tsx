@@ -1,0 +1,59 @@
+import Link from "next/link";
+
+export const metadata = {
+  title: "Privacy | Cadence",
+};
+
+const sections = [
+  {
+    title: "What Cadence reads from Google",
+    body: "When you tap Sync, Cadence reads your Google Calendar events for the next 30 days, plus your Google Classroom classes and assignments. It can only read them. It never changes, creates, or deletes anything in your Google account, and it only looks when you tap Sync.",
+  },
+  {
+    title: "What Cadence stores",
+    body: "Your classes, deadlines, study plan, tutor chats, and mistake log are saved in Google Firebase (Cloud Firestore) under your account. Security rules are set so each signed-in person can read and write only their own data.",
+  },
+  {
+    title: "The AI tutor",
+    body: "Messages, notes, and files you send to the tutor go to Google's Gemini service using your own Gemini key, and the reply comes back to you. Your key stays on your device. Cadence does not keep your messages on its own server, but your chat history is saved to your account so you can pick up later. Google's own terms and privacy policy apply to Gemini, and prompts sent with a free key may be used by Google to improve its products, so don't send anything private. Google may also require you to be 18 or older to create a key.",
+  },
+  {
+    title: "What Cadence doesn't do",
+    body: "It has no ads, it doesn't sell or share your data, and it doesn't include analytics or tracking tools. Like any website, the company that hosts it may keep basic request logs.",
+  },
+  {
+    title: "Your choices",
+    body: "In Settings, \"Delete my data\" erases everything Cadence stores about you and removes your sign-in. You can also take back Cadence's access to your Google account at any time at myaccount.google.com/permissions.",
+  },
+  {
+    title: "Questions",
+    body: "Use \"Send feedback\" in Settings and you'll reach the person who runs this app.",
+  },
+];
+
+export default function PrivacyPage() {
+  return (
+    <div className="mx-auto max-w-2xl space-y-6">
+      <div className="border-b border-[#27272A] pb-6">
+        <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Privacy</h1>
+        <p className="mt-1 text-sm text-zinc-400">
+          Cadence is a study planner. Here is what it does with your information, in plain words.
+        </p>
+      </div>
+
+      {sections.map((section) => (
+        <section key={section.title}>
+          <h2 className="text-sm font-semibold text-white">{section.title}</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">{section.body}</p>
+        </section>
+      ))}
+
+      <p className="border-t border-[#27272A] pt-5 text-xs text-zinc-500">
+        Last updated December 2026.{" "}
+        <Link href="/settings" className="text-zinc-300 underline underline-offset-4 hover:text-white">
+          Back to Settings
+        </Link>
+      </p>
+    </div>
+  );
+}
