@@ -1,4 +1,4 @@
-import { collection, getDocs, writeBatch } from "firebase/firestore";
+import { collection, getDocs, writeBatch, type DocumentReference } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
 // Everything Cadence stores for a person lives under users/{uid}/<these collections>.
@@ -9,6 +9,7 @@ const USER_COLLECTIONS = [
   "weakness_logs",
   "chat_sessions",
   "settings",
+  "materials",
 ];
 
 const DELETE_CHUNK = 450;
@@ -21,17 +22,31 @@ export async function deleteAllUserData(uid: string): Promise<number> {
   }
 
   let removed = 0;
-  for (const name of USER_COLLECTIONS) {
-    const snap = await getDocs(collection(firestore, "users", uid, name));
-    for (let start = 0; start < snap.docs.length; start += DELETE_CHUNK) {
+  const deleteRefs = async (refs: DocumentReference[]) => {
+    for (let start = 0; start < refs.length; start += DELETE_CHUNK) {
       const batch = writeBatch(firestore);
-      const slice = snap.docs.slice(start, start + DELETE_CHUNK);
-      for (const d of slice) {
-        batch.delete(d.ref);
+      const slice = refs.slice(start, start + DELETE_CHUNK);
+      for (const ref of slice) {
+        batch.delete(ref);
       }
       await batch.commit();
       removed += slice.length;
     }
+  };
+
+  for (const name of USER_COLLECTIONS) {
+    const snap = await getDocs(collection(firestore, "users", uid, name));
+
+    // Saved files keep their pieces in a sub-collection, which Firestore does not delete
+    // along with the parent document, so remove those first.
+    if (name === "materials") {
+      for (const material of snap.docs) {
+        const chunks = await getDocs(collection(material.ref, "chunks"));
+        await deleteRefs(chunks.docs.map((d) => d.ref));
+      }
+    }
+
+    await deleteRefs(snap.docs.map((d) => d.ref));
   }
   return removed;
 }

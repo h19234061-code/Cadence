@@ -751,8 +751,9 @@ export default function DailyDashboardPage() {
           />
 
 <FirstRunChecklist
-            isEmpty={isEmptyWorkspace}
+            uid={user.uid}
             hasDeadlines={activeDeadlines.length > 0}
+            hasCompletedMission={activeTasks.some((t) => t.status === "COMPLETED")}
             syncing={syncing}
             onSync={() => void handleSyncGoogle()}
             firstTaskHref={firstTaskHref}

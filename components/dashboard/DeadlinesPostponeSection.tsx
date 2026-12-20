@@ -157,6 +157,12 @@ export function DeadlinesPostponeSection({
                       </div>
                     </div>
                     <h3 className="mt-2 text-sm font-semibold text-white">{dl.title}</h3>
+                    <Link
+                      href={`/materials?course=${dl.course_id}&deadline=${dl.id}`}
+                      className="mt-1 inline-block text-xs text-zinc-400 underline underline-offset-4 hover:text-zinc-200"
+                    >
+                      Materials
+                    </Link>
                   </div>
 
                   <div className={`${onScheduleTbdDeadline ? "flex" : "hidden"} flex-wrap items-center gap-2 border-t border-[#27272A] pt-3`}>
@@ -416,6 +422,12 @@ export function DeadlinesPostponeSection({
                     </div>
 
                     <h3 className="mt-2 text-sm font-semibold text-white">{dl.title}</h3>
+                    <Link
+                      href={`/materials?course=${dl.course_id}&deadline=${dl.id}`}
+                      className="mt-1 inline-block text-xs text-zinc-400 underline underline-offset-4 hover:text-zinc-200"
+                    >
+                      Materials
+                    </Link>
 
                     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400">
                       <span className="tabular-nums">

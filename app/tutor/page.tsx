@@ -22,8 +22,19 @@ import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
 import { friendlyError } from "@/lib/friendlyError";
 import { fetchCoursesLite, fetchTaskContext, type TaskContext } from "@/lib/tutorContext";
 import {
+  fetchMaterials,
+  loadMaterialFile,
+  materialsForItem,
+  MaterialError,
+  saveFileMaterial,
+  saveNoteMaterial,
+  type MaterialRecord,
+} from "@/lib/materials";
+import {
   NotesUploadPanel,
+  type SavedMaterialItem,
   type UploadedSlideAttachment,
+  type UploadToSave,
 } from "@/components/tutor/NotesUploadPanel";
 import { WeaknessSidebar } from "@/components/tutor/WeaknessSidebar";
 import {
@@ -57,6 +68,7 @@ function TutorWorkspaceInner() {
   const [freeCourseId, setFreeCourseId] = useState("");
   const [taskMarkedDone, setTaskMarkedDone] = useState(false);
   const [markingDone, setMarkingDone] = useState(false);
+  const [materials, setMaterials] = useState<MaterialRecord[]>([]);
   const searchParams = useSearchParams();
 
   const gemParam = searchParams.get("gem");
@@ -233,6 +245,26 @@ function TutorWorkspaceInner() {
     };
   }, [user, taskIdParam]);
 
+  // The class this session is for decides which saved materials are offered and where uploads go.
+  const activeCourseId = taskContext?.courseId ?? (freeCourseId || null);
+  const activeDeadlineId = taskContext?.deadlineId ?? null;
+  const saveTargetLabel = courseOptions.find((c) => c.id === activeCourseId)?.name ?? null;
+
+  useEffect(() => {
+    if (!user || !activeCourseId) return;
+    let cancelled = false;
+    fetchMaterials(user.uid, activeCourseId)
+      .then((list) => {
+        if (!cancelled) setMaterials(list);
+      })
+      .catch(() => {
+        if (!cancelled) setMaterials([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeCourseId]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, sending]);
@@ -377,6 +409,88 @@ function TutorWorkspaceInner() {
     }
   };
 
+  const materialProblem = (err: unknown, fallback: string): string =>
+    err instanceof MaterialError ? err.message : friendlyError(err, fallback);
+
+  const handleSaveUpload = async (item: UploadToSave): Promise<string | null> => {
+    if (!user || !activeCourseId) return "Pick a class first, then add your material.";
+    try {
+      const saved =
+        item.text !== undefined && !item.dataBase64
+          ? await saveNoteMaterial({
+              uid: user.uid,
+              courseId: activeCourseId,
+              deadlineId: activeDeadlineId,
+              name: item.name,
+              text: item.text,
+            })
+          : await saveFileMaterial({
+              uid: user.uid,
+              courseId: activeCourseId,
+              deadlineId: activeDeadlineId,
+              name: item.name,
+              mimeType: item.mimeType,
+              sizeBytes: item.sizeBytes,
+              dataBase64: item.dataBase64 ?? "",
+            });
+      setMaterials((prev) => [saved, ...prev]);
+      return null;
+    } catch (err) {
+      return materialProblem(err, "Couldn't save that file. Please try again.");
+    }
+  };
+
+  const handleUseSavedMaterial = async (id: string): Promise<string | null> => {
+    const material = materials.find((m) => m.id === id);
+    if (!user || !material) return "That material isn't available.";
+    try {
+      if (material.kind === "note") {
+        const header = `--- ${material.name} ---`;
+        if (!notesText.includes(header)) {
+          const prefix = notesText.trim() ? `${notesText.trim()}\n\n` : "";
+          setNotesText(`${prefix}${header}\n${material.text}`);
+        }
+        return null;
+      }
+      const dataBase64 = await loadMaterialFile(user.uid, material);
+      const isImage = material.mime_type.startsWith("image/");
+      setAttachments((prev) =>
+        prev.some((a) => a.name === material.name)
+          ? prev
+          : [
+              ...prev,
+              {
+                id: `saved_${material.id}`,
+                name: material.name,
+                mimeType: material.mime_type,
+                dataBase64,
+                previewUrl: isImage ? `data:${material.mime_type};base64,${dataBase64}` : undefined,
+              },
+            ]
+      );
+      return null;
+    } catch (err) {
+      return materialProblem(err, "Couldn't open that file. Please try again.");
+    }
+  };
+
+  const handleSaveNotesToClass = async (text: string): Promise<string | null> => {
+    if (!user || !activeCourseId) return "Pick a class first.";
+    try {
+      const saved = await saveNoteMaterial({
+        uid: user.uid,
+        courseId: activeCourseId,
+        deadlineId: activeDeadlineId,
+        name: stageParam ? `Notes: ${stageParam}` : "Notes",
+        text,
+      });
+      setMaterials((prev) => [saved, ...prev]);
+      return null;
+    } catch (err) {
+      return materialProblem(err, "Couldn't save your notes. Please try again.");
+    }
+  };
+
   const handleSaveNotes = async () => {
     if (!user) return;
     const now = new Date().toISOString();
@@ -471,6 +585,19 @@ function TutorWorkspaceInner() {
       }
     }
   };
+
+  const visibleMaterials = activeCourseId ? materials : [];
+  const itemMaterials = materialsForItem(visibleMaterials, activeDeadlineId);
+  const savedMaterialItems: SavedMaterialItem[] = [
+    ...itemMaterials.attached,
+    ...itemMaterials.others,
+  ].map((m) => ({
+    id: m.id,
+    name: m.name,
+    kind: m.kind,
+    sizeBytes: m.size_bytes,
+    forThisItem: itemMaterials.attached.includes(m),
+  }));
 
   const missionDone = taskMarkedDone || taskContext?.status === "COMPLETED";
   const clearedLevel =
@@ -844,6 +971,11 @@ function TutorWorkspaceInner() {
             setAttachments((prev) => prev.filter((a) => a.id !== id))
           }
           canSaveToCloud={Boolean(user)}
+          savedMaterials={user ? savedMaterialItems : undefined}
+          onUseSavedMaterial={handleUseSavedMaterial}
+          onSaveUpload={handleSaveUpload}
+          onSaveNotesText={handleSaveNotesToClass}
+          saveTargetLabel={saveTargetLabel}
           className={mobilePane === "notes" ? "flex" : "hidden lg:flex"}
         />
 

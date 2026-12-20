@@ -20,6 +20,24 @@ export interface UploadedSlideAttachment {
   previewUrl?: string;
 }
 
+/** A material saved in the class library, as shown in the panel. */
+export interface SavedMaterialItem {
+  id: string;
+  name: string;
+  kind: "file" | "note";
+  sizeBytes: number;
+  /** True when it is attached to the test or quiz being studied. */
+  forThisItem: boolean;
+}
+
+export interface UploadToSave {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataBase64?: string;
+  text?: string;
+}
+
 interface NotesUploadPanelProps {
   notesText: string;
   onNotesChange: (next: string) => void;
@@ -29,6 +47,16 @@ interface NotesUploadPanelProps {
   onRemoveAttachment: (id: string) => void;
   canSaveToCloud: boolean;
   className?: string;
+  /** The class library. Leave undefined to hide the saved-materials features. */
+  savedMaterials?: SavedMaterialItem[];
+  /** Brings a saved material into this session. Resolves to an error message, or null on success. */
+  onUseSavedMaterial?: (id: string) => Promise<string | null>;
+  /** Saves an upload to the class library. Resolves to an error message, or null on success. */
+  onSaveUpload?: (item: UploadToSave) => Promise<string | null>;
+  /** Saves the current notes to the class library. Resolves to an error message, or null on success. */
+  onSaveNotesText?: (text: string) => Promise<string | null>;
+  /** Name of the class uploads are saved to, or null when no class is chosen yet. */
+  saveTargetLabel?: string | null;
 }
 
 // These match the limits in /api/chat (4 files, ~3.5 MB of encoded data per message).
@@ -50,6 +78,12 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
+}
+
 export function NotesUploadPanel({
   notesText,
   onNotesChange,
@@ -59,18 +93,31 @@ export function NotesUploadPanel({
   onRemoveAttachment,
   canSaveToCloud,
   className = "",
+  savedMaterials,
+  onUseSavedMaterial,
+  onSaveUpload,
+  onSaveNotesText,
+  saveTargetLabel = null,
 }: NotesUploadPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
+  const [savingToClass, setSavingToClass] = useState(false);
+  const [usingId, setUsingId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  const libraryEnabled = savedMaterials !== undefined;
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
+    const input = e.target;
+    const fileList = input.files;
     if (!fileList || fileList.length === 0) return;
     setUploadError(null);
+    setInfo(null);
 
     const added: UploadedSlideAttachment[] = [];
+    const toSave: UploadToSave[] = [];
     let runningCount = attachments.length;
     let runningBytes = attachments.reduce(
       (sum, att) => sum + Math.floor(att.dataBase64.length * 0.75),
@@ -87,6 +134,12 @@ export function NotesUploadPanel({
         const text = await file.text();
         const prefix = notesText.trim() ? `${notesText.trim()}\n\n` : "";
         onNotesChange(`${prefix}--- ${file.name} ---\n${text.slice(0, 8000)}`);
+        toSave.push({
+          name: file.name,
+          mimeType: "text/plain",
+          sizeBytes: file.size,
+          text: text.slice(0, 20_000),
+        });
         continue;
       }
 
@@ -104,13 +157,15 @@ export function NotesUploadPanel({
       try {
         const dataBase64 = await readFileAsBase64(file);
         const isImage = file.type.startsWith("image/");
+        const mimeType = file.type || "application/octet-stream";
         added.push({
           id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           name: file.name,
-          mimeType: file.type || "application/octet-stream",
+          mimeType,
           dataBase64,
           previewUrl: isImage ? `data:${file.type};base64,${dataBase64}` : undefined,
         });
+        toSave.push({ name: file.name, mimeType, sizeBytes: file.size, dataBase64 });
         runningCount += 1;
         runningBytes += file.size;
       } catch (err) {
@@ -121,7 +176,60 @@ export function NotesUploadPanel({
     if (added.length > 0) {
       onAddAttachments(added);
     }
-    e.target.value = "";
+    input.value = "";
+
+    // Everything uploaded is also saved to the class library, so it can be reused later.
+    if (onSaveUpload && saveTargetLabel && toSave.length > 0) {
+      let savedCount = 0;
+      for (const item of toSave) {
+        const problem = await onSaveUpload(item);
+        if (problem) {
+          setUploadError(problem);
+        } else {
+          savedCount += 1;
+        }
+      }
+      if (savedCount > 0) {
+        setInfo(
+          `Saved ${savedCount} ${savedCount === 1 ? "file" : "files"} to ${saveTargetLabel}.`
+        );
+      }
+    }
+  };
+
+  const handleUseSaved = async (item: SavedMaterialItem) => {
+    if (!onUseSavedMaterial) return;
+    setUploadError(null);
+    setInfo(null);
+
+    if (item.kind === "file") {
+      const usedBytes = attachments.reduce(
+        (sum, att) => sum + Math.floor(att.dataBase64.length * 0.75),
+        0
+      );
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        setUploadError(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
+        return;
+      }
+      if (usedBytes + item.sizeBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+        setUploadError(
+          "That would be too much to send together. Remove a file first, or send them in separate messages."
+        );
+        return;
+      }
+    }
+
+    setUsingId(item.id);
+    try {
+      const problem = await onUseSavedMaterial(item.id);
+      if (problem) {
+        setUploadError(problem);
+      } else {
+        setInfo(`Added ${item.name}.`);
+      }
+    } finally {
+      setUsingId(null);
+    }
   };
 
   const handleSaveNotes = async () => {
@@ -133,6 +241,28 @@ export function NotesUploadPanel({
       setSavingNotes(false);
     }
   };
+
+  const handleSaveNotesToClass = async () => {
+    if (!onSaveNotesText) return;
+    setSavingToClass(true);
+    setUploadError(null);
+    setInfo(null);
+    try {
+      const problem = await onSaveNotesText(notesText);
+      if (problem) {
+        setUploadError(problem);
+      } else {
+        setInfo(`Saved your notes to ${saveTargetLabel ?? "the class"}.`);
+      }
+    } finally {
+      setSavingToClass(false);
+    }
+  };
+
+  const isAlreadyIn = (item: SavedMaterialItem): boolean =>
+    item.kind === "file"
+      ? attachments.some((a) => a.name === item.name)
+      : notesText.includes(`--- ${item.name} ---`);
 
   if (collapsed) {
     return (
@@ -178,6 +308,9 @@ export function NotesUploadPanel({
       <p className="text-xs leading-relaxed text-zinc-400">
         Add slide photos, PDFs, or your notes. The tutor builds its questions from your own
         material.
+        {libraryEnabled && saveTargetLabel
+          ? ` Everything you add is saved to ${saveTargetLabel} so you can reuse it.`
+          : ""}
       </p>
 
       {/* File Upload Trigger */}
@@ -198,6 +331,12 @@ export function NotesUploadPanel({
         Add slides, PDF, or notes
       </button>
 
+      {libraryEnabled && !saveTargetLabel ? (
+        <p className="text-xs text-zinc-500">
+          Pick a class above to save what you add for next time.
+        </p>
+      ) : null}
+
       {uploadError ? (
         <p
           role="alert"
@@ -205,6 +344,51 @@ export function NotesUploadPanel({
         >
           {uploadError}
         </p>
+      ) : null}
+      {info ? <p className="text-xs text-zinc-400">{info}</p> : null}
+
+      {/* Saved class library */}
+      {libraryEnabled && saveTargetLabel ? (
+        <div className="space-y-2">
+          <p className="text-xs text-zinc-500">
+            Saved for {saveTargetLabel} ({savedMaterials.length})
+          </p>
+          {savedMaterials.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-[#27272A] px-3 py-2.5 text-xs text-zinc-500">
+              Nothing saved yet. Whatever you add here is saved automatically.
+            </p>
+          ) : (
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto overscroll-contain pr-0.5">
+              {savedMaterials.map((item) => {
+                const already = isAlreadyIn(item);
+                return (
+                  <li
+                    key={item.id}
+                    className="flex items-center gap-2 rounded-lg border border-[#27272A] bg-[#09090B] px-2.5 py-2"
+                  >
+                    <FileText className="h-4 w-4 shrink-0 text-zinc-500" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-zinc-200">{item.name}</p>
+                      <p className="truncate text-[11px] text-zinc-500">
+                        {item.kind === "note" ? "Note" : "File"}, {sizeLabel(item.sizeBytes)}
+                        {item.forThisItem ? ", for this one" : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={already || usingId === item.id}
+                      onClick={() => void handleUseSaved(item)}
+                      className="shrink-0 rounded-md border border-[#27272A] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white disabled:cursor-default disabled:opacity-50"
+                      aria-label={`${already ? "Added" : "Use"} ${item.name}`}
+                    >
+                      {usingId === item.id ? "Adding..." : already ? "Added" : "Use"}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       ) : null}
 
       {/* Uploaded Slides / Attachments */}
@@ -252,25 +436,37 @@ export function NotesUploadPanel({
 
       {/* Study Notes Textarea */}
       <div className="flex flex-1 flex-col gap-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <label htmlFor="tutor-notes-input" className="text-xs text-zinc-500">
             Your notes
           </label>
-          {canSaveToCloud && onSaveNotes ? (
-            <button
-              type="button"
-              disabled={savingNotes}
-              onClick={() => void handleSaveNotes()}
-              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 transition hover:text-white disabled:opacity-50"
-            >
-              {savingNotes ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Save className="h-3 w-3" />
-              )}
-              Save
-            </button>
-          ) : null}
+          <div className="flex items-center gap-3">
+            {onSaveNotesText && saveTargetLabel && notesText.trim() ? (
+              <button
+                type="button"
+                disabled={savingToClass}
+                onClick={() => void handleSaveNotesToClass()}
+                className="text-xs font-medium text-zinc-300 transition hover:text-white disabled:opacity-50"
+              >
+                {savingToClass ? "Saving..." : "Save to class"}
+              </button>
+            ) : null}
+            {canSaveToCloud && onSaveNotes ? (
+              <button
+                type="button"
+                disabled={savingNotes}
+                onClick={() => void handleSaveNotes()}
+                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 transition hover:text-white disabled:opacity-50"
+              >
+                {savingNotes ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Save className="h-3 w-3" />
+                )}
+                Save
+              </button>
+            ) : null}
+          </div>
         </div>
         <textarea
           id="tutor-notes-input"

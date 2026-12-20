@@ -1,13 +1,16 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { Check, Loader2, RefreshCw } from "lucide-react";
 import { useGeminiKey } from "@/lib/geminiKey";
+import { dismissSetup, markMissionStarted, markSetupDone, useSetupFlags } from "@/lib/setupState";
 
 interface FirstRunChecklistProps {
-  /** True when the account has no deadlines or tasks yet. */
-  isEmpty: boolean;
+  uid: string;
   hasDeadlines: boolean;
+  /** True once any study task has been finished. */
+  hasCompletedMission: boolean;
   syncing: boolean;
   onSync: () => void;
   firstTaskHref: string | null;
@@ -26,26 +29,52 @@ function StepMark({ done, number }: { done: boolean; number: number }) {
 }
 
 export function FirstRunChecklist({
-  isEmpty,
+  uid,
   hasDeadlines,
+  hasCompletedMission,
   syncing,
   onSync,
   firstTaskHref,
 }: FirstRunChecklistProps) {
   const key = useGeminiKey();
-  const hasKey = Boolean(key);
+  const flags = useSetupFlags(uid);
 
-  // Wait for the device check, and step out of the way once everything is set up.
+  const hasKey = Boolean(key);
+  const missionDone = flags.started || hasCompletedMission;
+  const allDone = hasDeadlines && hasKey && missionDone;
+
+  // Once every step is finished, remember it so the checklist never comes back
+  // (even if you later delete your deadlines).
+  useEffect(() => {
+    if (allDone && !flags.done) {
+      markSetupDone(uid);
+    }
+  }, [allDone, flags.done, uid]);
+
+  // Wait for the device check, and stay hidden once finished or dismissed.
   if (key === null) return null;
-  if (!isEmpty && hasKey) return null;
+  if (flags.done || flags.dismissed || allDone) return null;
 
   const secondaryButton =
     "inline-flex items-center justify-center rounded-lg border border-[#27272A] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white";
 
   return (
     <section className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
-      <h2 className="text-base font-semibold text-white">Get set up</h2>
-      <p className="mt-1 text-sm text-zinc-400">Three quick steps, and you only do them once.</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-white">Get set up</h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            Three quick steps, and you only do them once.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => dismissSetup(uid)}
+          className="shrink-0 text-xs text-zinc-500 transition hover:text-zinc-200"
+        >
+          Hide
+        </button>
+      </div>
 
       <ol className="mt-5 space-y-5">
         <li className="flex gap-3.5">
@@ -106,20 +135,30 @@ export function FirstRunChecklist({
         </li>
 
         <li className="flex gap-3.5">
-          <StepMark done={false} number={3} />
+          <StepMark done={missionDone} number={3} />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-zinc-100">Start your first mission</p>
-            <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
-              {hasDeadlines
-                ? "Your plan is ready. Open a mission and your tutor takes it from there."
-                : "Once you have a deadline, your plan builds itself and the first mission shows up here."}
+            <p className={`text-sm font-medium ${missionDone ? "text-zinc-400" : "text-zinc-100"}`}>
+              Start your first mission
             </p>
-            {firstTaskHref ? (
-              <div className="mt-3">
-                <Link href={firstTaskHref} className={secondaryButton}>
-                  Start my first mission
-                </Link>
-              </div>
+            {!missionDone ? (
+              <>
+                <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+                  {hasDeadlines
+                    ? "Your plan is ready. Open a mission and your tutor takes it from there."
+                    : "Once you have a deadline, your plan builds itself and the first mission shows up here."}
+                </p>
+                {firstTaskHref ? (
+                  <div className="mt-3">
+                    <Link
+                      href={firstTaskHref}
+                      onClick={() => markMissionStarted(uid)}
+                      className={secondaryButton}
+                    >
+                      Start my first mission
+                    </Link>
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </div>
         </li>
