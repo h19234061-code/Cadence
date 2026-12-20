@@ -26,32 +26,49 @@ import {
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
 import {
-  MAX_LEVELS_PER_DAY,
-  MAX_TASKS_PER_DAY,
+  DEFAULT_STUDY_PROFILE_ID,
+  getStudyProfile,
   rescheduleDeadline,
   type DeadlineType,
+  type StudyProfile,
+  type StudyProfileId,
   type ScheduleWarning,
 } from "@/lib/scheduler";
-import { addIgnoredEventIds, eventIdsToIgnore } from "@/lib/settings";
+import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
 import { markSynced, useLastSynced } from "@/lib/syncState";
 import { useTodayIsoDate } from "@/lib/useToday";
 
-const START_WINDOWS = [
-  { type: "Quiz", window: "Starts 4 days before it's due" },
-  { type: "Exam", window: "Starts 7 days before it's due" },
-  { type: "Final", window: "Starts 12 days before it's due" },
-  { type: "Assignment", window: "Starts 2 days before it's due" },
-  { type: "Project", window: "Starts right away" },
-];
+function startWindows(profile: StudyProfile) {
+  const days = profile.lookbackDays;
+  return [
+    { type: "Quiz", window: `Starts ${days.QUIZ} days before it's due` },
+    { type: "Exam", window: `Starts ${days.EXAM} days before it's due` },
+    { type: "Final", window: `Starts ${days.FINAL} days before it's due` },
+    { type: "Assignment", window: `Starts ${days.ASSIGNMENT} days before it's due` },
+    { type: "Project", window: "Starts right away" },
+  ];
+}
 
-const LEVEL_STAGES = [
-  { day: "Day 1", stage: "Concept overview, Levels 1 and 2" },
-  { day: "Day 2", stage: "Level 3: standard problems" },
-  { day: "Day 3", stage: "Level 4: traps and edge cases" },
-  { day: "Day 4", stage: "Level 5: putting it all together" },
-  { day: "Day 5 on", stage: "Mixed practice and drills" },
-  { day: "Night before", stage: "Practice test and a review of your weak spots" },
-];
+function levelStages(profile: StudyProfile) {
+  const stages = [
+    { day: "Day 1", stage: "Concept overview, Levels 1 and 2" },
+    { day: "Day 2", stage: "Level 3: standard problems" },
+    { day: "Day 3", stage: "Level 4: traps and edge cases" },
+    { day: "Day 4", stage: "Level 5: putting it all together" },
+    { day: "Day 5 on", stage: "Mixed practice and drills" },
+  ];
+  if (profile.timedPracticeExam) {
+    stages.push({ day: "A few days out", stage: "A full timed practice exam, no notes" });
+  }
+  stages.push({ day: "Night before", stage: "Practice test and a review of your weak spots" });
+  if (profile.weeklyReviewMinutes > 0) {
+    stages.push({
+      day: "Every week",
+      stage: `A ${profile.weeklyReviewMinutes}-minute review for each class`,
+    });
+  }
+  return stages;
+}
 
 export default function DeadlinesPage() {
   const { user } = useAuth();
@@ -69,13 +86,19 @@ export default function DeadlinesPage() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
   const [syncingGoogle, setSyncingGoogle] = useState(false);
+  const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
+  const profile = getStudyProfile(profileId);
 
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    fetchDashboardSnapshot(user.uid)
-      .then((snap) => {
+    Promise.all([
+      fetchDashboardSnapshot(user.uid),
+      fetchStudyProfileId(user.uid).catch(() => null),
+    ])
+      .then(([snap, savedProfile]) => {
         if (cancelled) return;
+        setProfileId(savedProfile ?? DEFAULT_STUDY_PROFILE_ID);
         setCourses(snap.courses);
         setDeadlines(snap.deadlines);
         setTasks(snap.tasks);
@@ -126,6 +149,7 @@ export default function DeadlinesPage() {
         today,
         deadlines: nextDeadlines,
         weaknessLogs: activeWeaknessLogs,
+        profile,
       });
 
       const savedTasks = await syncScheduleChanges({
@@ -163,6 +187,7 @@ export default function DeadlinesPage() {
         existingTasks: activeTasks,
         weaknessLogs: activeWeaknessLogs,
         today,
+        profile,
       });
       setDeadlines((prev) => prev.map((d) => (d.id === deadline.id ? res.deadline : d)));
       setTasks(res.tasks);
@@ -186,6 +211,7 @@ export default function DeadlinesPage() {
         uid: user.uid,
         deadlineId: deadline.id,
         existingTasks: activeTasks,
+        existingDeadlines: activeDeadlines,
       });
       setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
       setTasks(remainingTasks);
@@ -220,6 +246,7 @@ export default function DeadlinesPage() {
         deadlines,
         tasks,
         weaknessLogs,
+        profile,
       });
       setCourses(result.courses);
       setDeadlines(result.deadlines);
@@ -277,6 +304,7 @@ export default function DeadlinesPage() {
         existingTasks: activeTasks,
         weaknessLogs: activeWeaknessLogs,
         today,
+        profile,
       });
 
       if (!existingCourse) {
@@ -405,15 +433,15 @@ export default function DeadlinesPage() {
       <section className="rounded-xl border border-[#27272A] bg-[#111114] p-5">
         <h2 className="text-sm font-semibold text-white">How your plan is built</h2>
         <p className="mt-1 text-xs text-zinc-400">
-          Cadence works backward from each due date, with at most {MAX_TASKS_PER_DAY} sessions and{" "}
-          {MAX_LEVELS_PER_DAY} new levels a night.
+          Cadence works backward from each due date. Your plan is set to {profile.label}: at most{" "}
+          {profile.maxTasksPerDay} sessions and {profile.maxLevelsPerDay} new levels a night. You can change this in Settings.
         </p>
 
         <div className="mt-4 grid gap-6 lg:grid-cols-2">
           <div>
             <h3 className="mb-2 text-xs font-medium text-zinc-300">When studying starts</h3>
             <div className="space-y-2">
-              {START_WINDOWS.map((item) => (
+              {startWindows(profile).map((item) => (
                 <div
                   key={item.type}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs"
@@ -428,7 +456,7 @@ export default function DeadlinesPage() {
           <div>
             <h3 className="mb-2 text-xs font-medium text-zinc-300">What each day covers</h3>
             <div className="space-y-2">
-              {LEVEL_STAGES.map((item) => (
+              {levelStages(profile).map((item) => (
                 <div
                   key={item.day}
                   className="flex items-center gap-3 rounded-lg border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs"

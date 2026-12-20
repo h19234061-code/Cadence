@@ -14,7 +14,9 @@ import type { GemName, ParsedWeaknessTag, TutorMode } from "@/lib/gems";
 import {
   addDays,
   buildScheduleForDeadlines,
+  WEEKLY_REVIEW_PREFIX,
   type DeadlineInput,
+  type StudyProfile,
   type StudyTask,
   type TaskStatus,
   type WeaknessLogInput,
@@ -311,6 +313,7 @@ export async function createDeadlineWithSchedule(params: {
   existingTasks: StudyTaskRecord[];
   weaknessLogs: WeaknessLogRecord[];
   today: string;
+  profile?: StudyProfile;
 }): Promise<{
   deadline: DeadlineRecord;
   tasks: StudyTaskRecord[];
@@ -355,6 +358,7 @@ export async function createDeadlineWithSchedule(params: {
     today: params.today,
     existingTasks: params.existingTasks,
     weaknessLogs: params.weaknessLogs,
+    profile: params.profile,
   });
 
   const previousIds = new Set(params.existingTasks.map((t) => t.id));
@@ -400,6 +404,7 @@ export async function scheduleTbdDeadline(params: {
   existingTasks: StudyTaskRecord[];
   weaknessLogs: WeaknessLogRecord[];
   today: string;
+  profile?: StudyProfile;
 }): Promise<{
   deadline: DeadlineRecord;
   tasks: StudyTaskRecord[];
@@ -420,6 +425,7 @@ export async function scheduleTbdDeadline(params: {
     today: params.today,
     existingTasks: params.existingTasks,
     weaknessLogs: params.weaknessLogs,
+    profile: params.profile,
   });
 
   const savedTasks = await syncScheduleChanges({
@@ -440,14 +446,31 @@ export async function deleteDeadlineAndTasks(params: {
   uid: string;
   deadlineId: string;
   existingTasks: StudyTaskRecord[];
+  /** When given, weekly reviews of a class with no deadlines left are removed too. */
+  existingDeadlines?: DeadlineRecord[];
 }): Promise<StudyTaskRecord[]> {
   const firestore = requireDb();
   const batch = createChunkedBatch(firestore);
   batch.delete(doc(firestore, "users", params.uid, "deadlines", params.deadlineId));
 
+  const removed = params.existingDeadlines?.find((d) => d.id === params.deadlineId);
+  const courseKeepsDeadlines = removed
+    ? (params.existingDeadlines ?? []).some(
+        (d) => d.id !== removed.id && d.course_id === removed.course_id
+      )
+    : true;
+
   const remainingTasks: StudyTaskRecord[] = [];
   for (const task of params.existingTasks) {
-    if (task.deadline_id === params.deadlineId) {
+    const isOrphanWeeklyReview =
+      !courseKeepsDeadlines &&
+      removed !== undefined &&
+      task.course_id === removed.course_id &&
+      task.deadline_id === null &&
+      task.status === "PENDING" &&
+      task.stage_name.startsWith(WEEKLY_REVIEW_PREFIX);
+
+    if (task.deadline_id === params.deadlineId || isOrphanWeeklyReview) {
       batch.delete(doc(firestore, "users", params.uid, "study_tasks", task.id));
     } else {
       remainingTasks.push(task);

@@ -17,6 +17,8 @@ interface EveningMissionsSectionProps {
   courseMap: Map<string, CourseRecord>;
   busyTaskId: string | null;
   onToggleStatus: (task: StudyTaskRecord) => Promise<void>;
+  /** Nightly limit shown in the header. Defaults to the standard limit. */
+  maxPerNight?: number;
 }
 
 const TASK_TYPE_LABEL: Record<string, string> = {
@@ -31,6 +33,7 @@ export function EveningMissionsSection({
   courseMap,
   busyTaskId,
   onToggleStatus,
+  maxPerNight = MAX_TASKS_PER_DAY,
 }: EveningMissionsSectionProps) {
   // Group today's Evening Study Missions by class (course_id)
   const groupedByCourse = new Map<string, StudyTaskRecord[]>();
@@ -58,7 +61,7 @@ export function EveningMissionsSection({
           <div>
             <h2 className="text-sm font-semibold text-white">Evening Study Missions</h2>
             <p className="text-xs text-zinc-400">
-              Grouped by class, up to {MAX_TASKS_PER_DAY} a night.
+              Grouped by class, up to {maxPerNight} a night.
             </p>
           </div>
         </div>

@@ -16,6 +16,84 @@ export const LOOKBACK_DAYS: Record<DeadlineType, number> = {
   ASSIGNMENT: 2,
 };
 
+export type StudyProfileId = "standard" | "college" | "intense";
+
+/**
+ * How much studying the plan asks for. "standard" reproduces the original behavior exactly.
+ * Every number the planner used to hard-code now comes from the active profile.
+ */
+export interface StudyProfile {
+  id: StudyProfileId;
+  label: string;
+  description: string;
+  /** How many days before the due date studying starts, per deadline type. */
+  lookbackDays: Record<DeadlineType, number>;
+  /** Multiplier applied to every study session's length. */
+  durationFactor: number;
+  maxTasksPerDay: number;
+  maxLevelsPerDay: number;
+  maxRolloverPerDay: number;
+  /** Length of the recurring weekly review for each class (0 turns it off). */
+  weeklyReviewMinutes: number;
+  /** Adds a full timed practice exam to long exam and final windows. */
+  timedPracticeExam: boolean;
+}
+
+export const STUDY_PROFILES: Record<StudyProfileId, StudyProfile> = {
+  standard: {
+    id: "standard",
+    label: "Standard",
+    description: "Lighter plan: shorter windows and sessions of about 45 minutes.",
+    lookbackDays: LOOKBACK_DAYS,
+    durationFactor: 1,
+    maxTasksPerDay: MAX_TASKS_PER_DAY,
+    maxLevelsPerDay: MAX_LEVELS_PER_DAY,
+    maxRolloverPerDay: MAX_ROLLOVER_PER_DAY,
+    weeklyReviewMinutes: 0,
+    timedPracticeExam: false,
+  },
+  college: {
+    id: "college",
+    label: "College",
+    description:
+      "Built for demanding university courses: earlier starts, longer sessions, a weekly review for every class, and a timed practice exam.",
+    lookbackDays: { QUIZ: 5, EXAM: 14, FINAL: 21, PROJECT: 0, ASSIGNMENT: 3 },
+    durationFactor: 1.5,
+    maxTasksPerDay: 4,
+    // Several classes each need their own five levels. A lower cap here only made sessions
+    // fail to fit, so the nightly session limit is the real limit.
+    maxLevelsPerDay: 4,
+    maxRolloverPerDay: 3,
+    weeklyReviewMinutes: 75,
+    timedPracticeExam: true,
+  },
+  intense: {
+    id: "intense",
+    label: "Intense",
+    description:
+      "For finals season or the hardest courses: the longest lead times, 90-minute sessions, and up to five sessions a night.",
+    lookbackDays: { QUIZ: 7, EXAM: 21, FINAL: 28, PROJECT: 0, ASSIGNMENT: 4 },
+    durationFactor: 2,
+    maxTasksPerDay: 5,
+    maxLevelsPerDay: 5,
+    maxRolloverPerDay: 3,
+    weeklyReviewMinutes: 90,
+    timedPracticeExam: true,
+  },
+};
+
+/** What the app uses when a person has not chosen yet. */
+export const DEFAULT_STUDY_PROFILE_ID: StudyProfileId = "college";
+
+export function getStudyProfile(id?: StudyProfileId | null): StudyProfile {
+  return STUDY_PROFILES[id ?? DEFAULT_STUDY_PROFILE_ID] ?? STUDY_PROFILES[DEFAULT_STUDY_PROFILE_ID];
+}
+
+/** Scales a base session length by the profile, in 5-minute steps, never above 2 hours. */
+function scaleMinutes(base: number, profile: StudyProfile): number {
+  return Math.min(120, Math.round((base * profile.durationFactor) / 5) * 5);
+}
+
 export interface DeadlineInput {
   id: string;
   course_id: string;
@@ -72,6 +150,8 @@ export interface ScheduleEngineOptions {
   existingTasks?: StudyTask[];
   deadlines?: DeadlineInput[];
   idFactory?: () => string;
+  /** Defaults to the original "standard" behavior when omitted. */
+  profile?: StudyProfile;
 }
 
 export interface ScheduleResult {
@@ -233,11 +313,16 @@ export function getTaskLevelUnits(task: Pick<StudyTask, "task_type" | "stage_nam
 /**
  * Computes the Smart Start Window date for a deadline based on Section 3.1.
  */
-export function computeStartDay(type: DeadlineType, dueDay: string, today: string): string {
+export function computeStartDay(
+  type: DeadlineType,
+  dueDay: string,
+  today: string,
+  profile?: StudyProfile
+): string {
   if (type === "PROJECT") {
     return today;
   }
-  const lookback = LOOKBACK_DAYS[type];
+  const lookback = (profile?.lookbackDays ?? LOOKBACK_DAYS)[type];
   return maxDate(today, addDays(dueDay, -lookback));
 }
 
@@ -280,7 +365,8 @@ function buildAssessmentTasks(
   today: string,
   weaknessLogs: WeaknessLogInput[],
   completedStages: Set<string>,
-  makeId: () => string
+  makeId: () => string,
+  profile: StudyProfile
 ): { tasks: StudyTask[]; warnings: ScheduleWarning[] } {
   const dueDay = toCalendarDate(deadline.due_date);
   const gem: GemName = deadline.recommended_gem ?? "Concept Explorer";
@@ -293,7 +379,7 @@ function buildAssessmentTasks(
     return { tasks, warnings };
   }
 
-  const startDay = computeStartDay(deadline.type, dueDay, today);
+  const startDay = computeStartDay(deadline.type, dueDay, today, profile);
   const lastPrepDay = daysUntilDue > 0 ? addDays(dueDay, -1) : today;
   const windowDays = Math.max(1, diffDays(startDay, lastPrepDay) + 1);
 
@@ -454,6 +540,19 @@ function buildAssessmentTasks(
 
     const drillDays = windowDays - 5;
     for (let i = 0; i < drillDays; i += 1) {
+      // Long windows get one full timed practice exam, two days before the final review.
+      if (profile.timedPracticeExam && drillDays >= 3 && i === drillDays - 2) {
+        stageSpecs.push({
+          dayOffset: 4 + i,
+          stage_name: `Timed Practice Exam (Day ${5 + i}): full past paper, no notes`,
+          level_target: 5,
+          level_units: 0,
+          duration_mins: 60,
+          evening_focus:
+            "Sit a full past paper or mock exam under real time limits with no notes, then mark it honestly and log every mistake",
+        });
+        continue;
+      }
       const drillName = DRILL_ROTATION[i % DRILL_ROTATION.length];
       stageSpecs.push({
         dayOffset: 4 + i,
@@ -492,7 +591,7 @@ function buildAssessmentTasks(
       scheduled_date: scheduledDate,
       stage_name: spec.stage_name,
       task_type: taskType,
-      duration_mins: spec.duration_mins,
+      duration_mins: scaleMinutes(spec.duration_mins, profile),
       priority,
       status: "PENDING",
       evening_focus: spec.evening_focus,
@@ -570,7 +669,8 @@ function buildProjectOrAssignmentTasks(
   deadline: DeadlineInput,
   today: string,
   completedStages: Set<string>,
-  makeId: () => string
+  makeId: () => string,
+  profile: StudyProfile
 ): StudyTask[] {
   const dueDay = toCalendarDate(deadline.due_date);
   const daysUntilDue = diffDays(today, dueDay);
@@ -578,7 +678,7 @@ function buildProjectOrAssignmentTasks(
     return [];
   }
 
-  const startDay = computeStartDay(deadline.type, dueDay, today);
+  const startDay = computeStartDay(deadline.type, dueDay, today, profile);
   const endDay = daysUntilDue <= 1 ? dueDay : addDays(dueDay, -1);
   const spanDays = Math.max(1, diffDays(startDay, endDay) + 1);
 
@@ -595,7 +695,7 @@ function buildProjectOrAssignmentTasks(
         scheduled_date: startDay,
         stage_name: stageName,
         task_type: "HW",
-        duration_mins: 45,
+        duration_mins: scaleMinutes(45, profile),
         priority: computePriority("ASSIGNMENT", daysUntilDue),
         status: "PENDING",
         evening_focus: "Problem set / homework completion",
@@ -632,7 +732,7 @@ function buildProjectOrAssignmentTasks(
       scheduled_date: scheduledDate,
       stage_name: stageName,
       task_type: "PROJECT",
-      duration_mins: 50,
+      duration_mins: scaleMinutes(50, profile),
       priority: computePriority("PROJECT", diffDays(scheduledDate, dueDay)),
       status: "PENDING",
       evening_focus: PROJECT_MILESTONES[i],
@@ -650,6 +750,111 @@ function buildProjectOrAssignmentTasks(
   return tasks;
 }
 
+export const WEEKLY_REVIEW_PREFIX = "Weekly Review";
+const WEEKLY_REVIEW_WEEKS = 4;
+
+function weekdayOf(dateStr: string): number {
+  return new Date(parseUtcMidnight(dateStr)).getUTCDay();
+}
+
+/** A stable weekday (0-6) for each class, so its review lands on the same day every week. */
+function weekdayForCourse(courseId: string): number {
+  let sum = 0;
+  for (let i = 0; i < courseId.length; i += 1) {
+    sum = (sum + courseId.charCodeAt(i)) % 7;
+  }
+  return sum;
+}
+
+/**
+ * One recurring review per class for the next few weeks: redo the week's problems, rewrite notes
+ * from memory, and list what is still unclear. This keeps you current between deadlines.
+ */
+function buildWeeklyReviewTasks(
+  deadlines: DeadlineInput[],
+  preserved: StudyTask[],
+  existingAll: StudyTask[],
+  today: string,
+  profile: StudyProfile,
+  makeId: () => string
+): StudyTask[] {
+  if (profile.weeklyReviewMinutes <= 0) return [];
+
+  const byCourse = new Map<string, DeadlineInput[]>();
+  for (const deadline of deadlines) {
+    if (diffDays(today, toCalendarDate(deadline.due_date)) < 0) continue;
+    const bucket = byCourse.get(deadline.course_id) ?? [];
+    bucket.push(deadline);
+    byCourse.set(deadline.course_id, bucket);
+  }
+
+  const tasks: StudyTask[] = [];
+  for (const [courseId, courseDeadlines] of Array.from(byCourse.entries())) {
+    const dueDates = courseDeadlines.map((d) => toCalendarDate(d.due_date)).sort();
+    const lastDue = dueDates[dueDates.length - 1];
+    const gem: GemName =
+      courseDeadlines.find((d) => d.recommended_gem)?.recommended_gem ?? "Concept Explorer";
+
+    // Weekly "slots": the same weekday every week. A slot belongs to the week that starts on
+    // its nominal date, so a review pushed a few days later by a busy night still counts for it.
+    const targetWeekday = weekdayForCourse(courseId);
+    let slotStart = addDays(today, -6); // this week's slot stays open until it is done
+    while (weekdayOf(slotStart) !== targetWeekday) {
+      slotStart = addDays(slotStart, 1);
+    }
+
+    for (let week = 0; week < WEEKLY_REVIEW_WEEKS + 1; week += 1) {
+      const nominal = addDays(slotStart, week * 7);
+      const scheduled = maxDate(nominal, today);
+      if (diffDays(scheduled, lastDue) <= 0) break; // never on or after the class's last deadline
+
+      // A slot that has already started is only rebuilt if a review was planned for it and never
+      // finished (so a rebuild can't silently drop it). Brand-new plans don't back-fill the past.
+      if (diffDays(today, nominal) < 0) {
+        const carriedOver = existingAll.some((t) => {
+          if (t.course_id !== courseId || !t.stage_name.startsWith(WEEKLY_REVIEW_PREFIX)) return false;
+          if (t.status !== "PENDING" || t.is_manual_override) return false;
+          const offset = diffDays(nominal, t.scheduled_date);
+          return offset >= 0 && offset <= 6;
+        });
+        if (!carriedOver) continue;
+      }
+
+      const alreadyDone = preserved.some((t) => {
+        if (t.course_id !== courseId || !t.stage_name.startsWith(WEEKLY_REVIEW_PREFIX)) return false;
+        if (t.status !== "COMPLETED" && !t.is_manual_override) return false;
+        const offset = diffDays(nominal, t.scheduled_date);
+        return offset >= 0 && offset <= 6;
+      });
+      if (alreadyDone) continue;
+
+      tasks.push({
+        id: makeId(),
+        deadline_id: null,
+        course_id: courseId,
+        scheduled_date: scheduled,
+        stage_name: `${WEEKLY_REVIEW_PREFIX}: consolidate this week's material`,
+        task_type: "STUDY",
+        duration_mins: profile.weeklyReviewMinutes,
+        priority: 3,
+        status: "PENDING",
+        evening_focus:
+          "Redo this week's problems without notes, rewrite your lecture notes from memory, and list what is still unclear",
+        cold_review_prompt: null,
+        recommended_gem: gem,
+        level_target: null,
+        level_units: 0,
+        is_manual_override: false,
+        rolled_over_from: null,
+        due_date: null,
+        is_finals_recall: false,
+      });
+      if (tasks.filter((t) => t.course_id === courseId).length >= WEEKLY_REVIEW_WEEKS) break;
+    }
+  }
+  return tasks;
+}
+
 /**
  * Generates raw backward-scheduled tasks for a single deadline before cross-deadline daily cap balancing.
  */
@@ -662,6 +867,7 @@ export function generateDeadlineTasks(
     : toCalendarDate(new Date(), options.timeZone);
   const makeId = options.idFactory ?? (() => defaultIdFactory("task"));
   const weaknessLogs = options.weaknessLogs ?? [];
+  const profile = options.profile ?? STUDY_PROFILES.standard;
 
   const completedStages = new Set(
     (options.existingTasks ?? [])
@@ -674,11 +880,11 @@ export function generateDeadlineTasks(
   );
 
   if (ASSESSMENT_TYPES.has(deadline.type)) {
-    return buildAssessmentTasks(deadline, today, weaknessLogs, completedStages, makeId);
+    return buildAssessmentTasks(deadline, today, weaknessLogs, completedStages, makeId, profile);
   }
 
   return {
-    tasks: buildProjectOrAssignmentTasks(deadline, today, completedStages, makeId),
+    tasks: buildProjectOrAssignmentTasks(deadline, today, completedStages, makeId, profile),
     warnings: [],
   };
 }
@@ -703,13 +909,16 @@ function compareTaskPriority(a: StudyTask, b: StudyTask): number {
  */
 export function rebalanceSchedule(
   inputTasks: StudyTask[],
-  options: Pick<ScheduleEngineOptions, "today" | "timeZone" | "deadlines"> = {}
+  options: Pick<ScheduleEngineOptions, "today" | "timeZone" | "deadlines" | "profile"> = {}
 ): ScheduleResult {
   const today = options.today
     ? toCalendarDate(options.today, options.timeZone)
     : toCalendarDate(new Date(), options.timeZone);
   const deadlineMap = new Map((options.deadlines ?? []).map((d) => [d.id, d]));
   const warnings: ScheduleWarning[] = [];
+  const maxTasks = options.profile?.maxTasksPerDay ?? MAX_TASKS_PER_DAY;
+  const maxLevels = options.profile?.maxLevelsPerDay ?? MAX_LEVELS_PER_DAY;
+  const maxRollover = options.profile?.maxRolloverPerDay ?? MAX_ROLLOVER_PER_DAY;
 
   const nonEveningOrHistorical: StudyTask[] = [];
   const pinnedEvening: StudyTask[] = [];
@@ -760,10 +969,10 @@ export function rebalanceSchedule(
 
   const canPlace = (date: string, task: StudyTask): boolean => {
     const load = getLoad(date);
-    if (load.taskCount + 1 > MAX_TASKS_PER_DAY) return false;
+    if (load.taskCount + 1 > maxTasks) return false;
     const units = getTaskLevelUnits(task);
-    if (units > 0 && load.levelUnits + units > MAX_LEVELS_PER_DAY) return false;
-    if (task.rolled_over_from && load.rolloverCount + 1 > MAX_ROLLOVER_PER_DAY) return false;
+    if (units > 0 && load.levelUnits + units > maxLevels) return false;
+    if (task.rolled_over_from && load.rolloverCount + 1 > maxRollover) return false;
     return true;
   };
 
@@ -877,7 +1086,7 @@ export function rebalanceSchedule(
         deadline_id: task.deadline_id ?? task.id,
         deadline_title: fallbackTitle,
         code: "TIGHT_SCHEDULE_WARNING",
-        message: `Tight Schedule Warning: Could not place "${task.stage_name}" before ${maxAllowedDate ?? dueDay ?? "deadline"} without violating daily caps (max ${MAX_TASKS_PER_DAY} evening tasks / ${MAX_LEVELS_PER_DAY} levels per day).`,
+        message: `Tight Schedule Warning: Could not place "${task.stage_name}" before ${maxAllowedDate ?? dueDay ?? "deadline"} without violating daily caps (max ${maxTasks} evening tasks / ${maxLevels} levels per day).`,
         scheduled_date: maxAllowedDate ?? candidateDate,
       });
     }
@@ -930,10 +1139,23 @@ export function buildScheduleForDeadlines(
     warnings.push(...result.warnings);
   }
 
+  // Recurring weekly reviews (only for profiles that ask for them)
+  generatedTasks.push(
+    ...buildWeeklyReviewTasks(
+      sortedDeadlines,
+      preservedTasks,
+      existing,
+      today,
+      options.profile ?? STUDY_PROFILES.standard,
+      options.idFactory ?? (() => defaultIdFactory("task"))
+    )
+  );
+
   const balanced = rebalanceSchedule([...preservedTasks, ...generatedTasks], {
     today,
     timeZone: options.timeZone,
     deadlines,
+    profile: options.profile,
   });
 
   return {
@@ -1006,6 +1228,7 @@ export function rolloverMissedTasks(
     today,
     timeZone: options.timeZone,
     deadlines: options.deadlines,
+    profile: options.profile,
   });
 
   const placedIds = new Set(balanced.tasks.map((t) => t.id));
@@ -1019,7 +1242,7 @@ export function rolloverMissedTasks(
         deadline_id: item.deadline_id ?? item.id,
         deadline_title: dl?.title ?? item.stage_name,
         code: "ROLLOVER_WARNING",
-        message: `Missed task "${item.stage_name}" from ${item.rolled_over_from} could not be re-scheduled before its deadline under the ${MAX_ROLLOVER_PER_DAY}/day rollover and ${MAX_TASKS_PER_DAY}/day task caps.`,
+        message: `Missed task "${item.stage_name}" from ${item.rolled_over_from} could not be re-scheduled before its deadline under the ${options.profile?.maxRolloverPerDay ?? MAX_ROLLOVER_PER_DAY}/day rollover and ${options.profile?.maxTasksPerDay ?? MAX_TASKS_PER_DAY}/day task caps.`,
         scheduled_date: today,
       });
     }
@@ -1094,6 +1317,7 @@ export function rescheduleDeadline(
     today,
     timeZone: options.timeZone,
     deadlines: mergedDeadlines,
+    profile: options.profile,
   });
 
   return {

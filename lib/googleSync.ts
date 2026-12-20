@@ -9,7 +9,7 @@ import {
 import type { GemName } from "@/lib/gems";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
-import { toCalendarDate, type DeadlineType } from "@/lib/scheduler";
+import { toCalendarDate, type DeadlineType, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences } from "@/lib/settings";
 
 const CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3";
@@ -34,6 +34,7 @@ export interface GoogleSyncInput {
   deadlines: DeadlineRecord[];
   tasks: StudyTaskRecord[];
   weaknessLogs: WeaknessLogRecord[];
+  profile?: StudyProfile;
 }
 
 export interface GoogleSyncResult {
@@ -216,7 +217,7 @@ async function fetchTurnedInIds(classroomCourseId: string, token: string): Promi
 export async function syncGoogleCalendarAndClassroom(
   input: GoogleSyncInput
 ): Promise<GoogleSyncResult> {
-  const { uid, loginHint, today, courses, deadlines, tasks, weaknessLogs } = input;
+  const { uid, loginHint, today, courses, deadlines, tasks, weaknessLogs, profile } = input;
 
   // The sign-in window must open straight from the tap, so this is the first await.
   let token: string | null;
@@ -353,8 +354,9 @@ export async function syncGoogleCalendarAndClassroom(
         existingDeadlines: nextDeadlines,
         existingTasks: nextTasks,
         weaknessLogs,
-        today,
-      });
+          today,
+          profile,
+        });
 
       nextDeadlines.push(created.deadline);
       nextTasks = created.tasks;
@@ -439,6 +441,7 @@ export async function syncGoogleCalendarAndClassroom(
           existingTasks: nextTasks,
           weaknessLogs,
           today,
+          profile,
         });
 
         nextDeadlines.push(created.deadline);

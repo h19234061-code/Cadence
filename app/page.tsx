@@ -19,7 +19,7 @@ import {
   GoogleSyncError,
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
-import { addIgnoredEventIds, eventIdsToIgnore } from "@/lib/settings";
+import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
 import { markSynced, useLastSynced } from "@/lib/syncState";
 import { tutorHrefForTask } from "@/lib/taskLinks";
 import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
@@ -52,7 +52,10 @@ import {
   isEveningTask,
   rescheduleDeadline,
   rolloverMissedTasks,
+  DEFAULT_STUDY_PROFILE_ID,
+  getStudyProfile,
   type DeadlineType,
+  type StudyProfileId,
   type ScheduleWarning,
 } from "@/lib/scheduler";
 
@@ -76,6 +79,8 @@ export default function DailyDashboardPage() {
   const [postponingId, setPostponingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
+  const profile = getStudyProfile(profileId);
 
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -85,9 +90,13 @@ export default function DailyDashboardPage() {
     if (!user) return;
     let cancelled = false;
 
-    fetchDashboardSnapshot(user.uid)
-      .then((snap) => {
+    Promise.all([
+      fetchDashboardSnapshot(user.uid),
+      fetchStudyProfileId(user.uid).catch(() => null),
+    ])
+      .then(([snap, savedProfile]) => {
         if (cancelled) return;
+        setProfileId(savedProfile ?? DEFAULT_STUDY_PROFILE_ID);
         lastLoadedAt.current = Date.now();
         setCourses(snap.courses);
         setDeadlines(snap.deadlines);
@@ -335,6 +344,7 @@ export default function DailyDashboardPage() {
       const result = rolloverMissedTasks(tasks, {
         today: effectiveAnchor,
         deadlines,
+        profile,
       });
 
       if (result.rolledOverCount === 0) {
@@ -388,6 +398,7 @@ export default function DailyDashboardPage() {
         today,
         deadlines: nextDeadlines,
         weaknessLogs,
+        profile,
       });
 
       const savedTasks = await syncScheduleChanges({
@@ -452,6 +463,7 @@ export default function DailyDashboardPage() {
         existingTasks: tasks,
         weaknessLogs,
         today,
+        profile,
       });
 
       if (!existingCourse) {
@@ -483,6 +495,7 @@ export default function DailyDashboardPage() {
         uid: user.uid,
         deadlineId: deadline.id,
         existingTasks: tasks,
+        existingDeadlines: deadlines,
       });
       setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
       setTasks(remaining);
@@ -520,6 +533,7 @@ export default function DailyDashboardPage() {
         existingTasks: tasks,
         weaknessLogs,
         today,
+        profile,
       });
       setDeadlines((prev) =>
         prev
@@ -551,6 +565,7 @@ export default function DailyDashboardPage() {
         deadlines,
         tasks,
         weaknessLogs,
+        profile,
       });
       setCourses(result.courses);
       setDeadlines(
@@ -611,7 +626,7 @@ export default function DailyDashboardPage() {
               {todayLabel} ({today})
             </span>
             <span className="text-zinc-600">•</span>
-            <span>Up to 3 evening missions a day</span>
+            <span>Up to {profile.maxTasksPerDay} evening missions a day</span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Daily Dashboard
@@ -760,6 +775,7 @@ export default function DailyDashboardPage() {
                 courseMap={courseMap}
                 busyTaskId={busyTaskId}
                 onToggleStatus={handleToggleTaskStatus}
+                maxPerNight={profile.maxTasksPerDay}
               />
               <UpcomingPlan
                 tasks={activeTasks}

@@ -1,5 +1,6 @@
 import { arrayUnion, doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import type { StudyProfileId } from "@/lib/scheduler";
 
 /**
  * Sync preferences live in one small document: users/{uid}/settings/sync_preferences.
@@ -54,4 +55,24 @@ export function eventIdsToIgnore(googleEventId: string): string[] {
   const match = /^([a-v0-9]+)_\d{8}(T\d{6}Z)?$/.exec(googleEventId);
   if (match) ids.push(match[1]);
   return ids;
+}
+
+/** How much studying the plan asks for. Stored in its own small document. */
+function profileRef(uid: string) {
+  if (!db) {
+    throw new Error("Cloud Firestore is not configured.");
+  }
+  return doc(db, "users", uid, "settings", "study_profile");
+}
+
+export async function fetchStudyProfileId(uid: string): Promise<StudyProfileId | null> {
+  if (!db) return null;
+  const snap = await getDoc(profileRef(uid));
+  if (!snap.exists()) return null;
+  const value = (snap.data() as { profile?: unknown }).profile;
+  return value === "standard" || value === "college" || value === "intense" ? value : null;
+}
+
+export async function saveStudyProfileId(uid: string, id: StudyProfileId): Promise<void> {
+  await setDoc(profileRef(uid), { profile: id }, { merge: true });
 }

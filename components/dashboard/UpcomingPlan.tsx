@@ -18,6 +18,12 @@ const TYPE_LABEL: Record<string, string> = {
   ASSIGNMENT: "Assignment",
 };
 
+function formatHours(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round((minutes / 60) * 10) / 10;
+  return `${hours} h`;
+}
+
 function dayLabel(date: string, today: string): string {
   if (diffDays(today, date) === 1) return "Tomorrow";
   return new Date(`${date}T00:00:00`).toLocaleDateString("en-US", {
@@ -54,11 +60,18 @@ export function UpcomingPlan({ tasks, deadlines, courseMap, today }: UpcomingPla
   const orderedDays = Array.from(days.entries()).sort(([a], [b]) => a.localeCompare(b));
   if (orderedDays.length === 0) return null;
 
+  const plannedMinutes = orderedDays.reduce(
+    (sum, [, entry]) => sum + entry.tasks.reduce((s2, t) => s2 + t.duration_mins, 0),
+    0
+  );
+
   return (
     <section className="rounded-xl border border-[#27272A] bg-[#111114] p-5">
       <div className="mb-4">
         <h2 className="text-sm font-semibold text-white">Coming up</h2>
-        <p className="text-xs text-zinc-400">The next 7 days, so you know what each day holds.</p>
+        <p className="text-xs text-zinc-400">
+          The next 7 days: about {formatHours(plannedMinutes)} of study planned.
+        </p>
       </div>
 
       <div className="space-y-4">

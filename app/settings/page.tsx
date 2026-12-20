@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
@@ -9,11 +9,25 @@ import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { deleteAllUserData } from "@/lib/accountData";
 import { deleteCurrentAuthUser, reauthenticateForDeletion } from "@/lib/firebase";
 import { friendlyError } from "@/lib/friendlyError";
+import { fetchDashboardSnapshot, syncScheduleChanges } from "@/lib/firestore";
+import {
+  DEFAULT_STUDY_PROFILE_ID,
+  STUDY_PROFILES,
+  addDays,
+  buildScheduleForDeadlines,
+  diffDays,
+  generateDeadlineTasks,
+  type StudyProfile,
+  type StudyProfileId,
+} from "@/lib/scheduler";
+import { useTodayIsoDate } from "@/lib/useToday";
 import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
 import {
   clearIgnoredEventIds,
+  fetchStudyProfileId,
   fetchSyncPreferences,
   saveIgnoreKeywords,
+  saveStudyProfileId,
   type SyncPreferences,
 } from "@/lib/settings";
 
@@ -28,6 +42,28 @@ function parseKeywords(text: string): string[] {
         .filter((word) => word.length > 0 && word.length <= 60)
     )
   ).slice(0, 50);
+}
+
+const PROFILE_ORDER: StudyProfile[] = [
+  STUDY_PROFILES.standard,
+  STUDY_PROFILES.college,
+  STUDY_PROFILES.intense,
+];
+
+/** What a quiz, exam, and final would really get under this setting, straight from the planner. */
+function sampleFor(profile: StudyProfile, today: string) {
+  const make = (type: "QUIZ" | "EXAM" | "FINAL") => {
+    const dueDate = addDays(today, 40);
+    const { tasks } = generateDeadlineTasks(
+      { id: "sample", course_id: "sample", title: "Sample", type, due_date: dueDate },
+      { today, profile }
+    );
+    const study = tasks.filter((t) => !t.is_finals_recall);
+    const minutes = study.reduce((sum, t) => sum + t.duration_mins, 0);
+    const first = study.map((t) => t.scheduled_date).sort()[0];
+    return { hours: Math.round(minutes / 6) / 10, days: first ? diffDays(first, dueDate) : 0 };
+  };
+  return { quiz: make("QUIZ"), exam: make("EXAM"), final: make("FINAL") };
 }
 
 function maskKey(key: string): string {
@@ -47,14 +83,29 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
+  const [applying, setApplying] = useState(false);
+  const today = useTodayIsoDate();
+  const samples = useMemo(
+    () => ({
+      standard: sampleFor(STUDY_PROFILES.standard, today),
+      college: sampleFor(STUDY_PROFILES.college, today),
+      intense: sampleFor(STUDY_PROFILES.intense, today),
+    }),
+    [today]
+  );
 
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    fetchSyncPreferences(user.uid)
-      .then((loaded) => {
+    Promise.all([
+      fetchSyncPreferences(user.uid),
+      fetchStudyProfileId(user.uid).catch(() => null),
+    ])
+      .then(([loaded, savedProfile]) => {
         if (cancelled) return;
         setPrefs(loaded);
+        setProfileId(savedProfile ?? DEFAULT_STUDY_PROFILE_ID);
         setKeywordText(loaded.ignore_keywords.join("\n"));
         setPrefsUid(user.uid);
       })
@@ -88,6 +139,46 @@ export default function SettingsPage() {
       setError(friendlyError(err, "Couldn't save that. Please try again."));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleApplyProfile = async () => {
+    if (!user) return;
+    setApplying(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const profile = STUDY_PROFILES[profileId];
+      await saveStudyProfileId(user.uid, profileId);
+
+      // Re-plan everything unfinished with the new setting. Finished work is kept.
+      const snap = await fetchDashboardSnapshot(user.uid);
+      const dated = snap.deadlines.filter((d) => !d.is_tbd && Boolean(d.due_date));
+      const result = buildScheduleForDeadlines(dated, {
+        today,
+        existingTasks: snap.tasks,
+        weaknessLogs: snap.weaknessLogs,
+        profile,
+      });
+      await syncScheduleChanges({
+        uid: user.uid,
+        previousTaskIds: snap.tasks.map((t) => t.id),
+        previousTasks: snap.tasks,
+        nextTasks: result.tasks,
+      });
+
+      const crowded = result.warnings.length;
+      setMessage(
+        crowded > 0
+          ? `Plan rebuilt with the ${profile.label} setting. ${crowded} ${
+              crowded === 1 ? "session was" : "sessions were"
+            } too much to fit before their due dates. Check Today and Deadlines.`
+          : `Plan rebuilt with the ${profile.label} setting.`
+      );
+    } catch (err) {
+      setError(friendlyError(err, "Couldn't rebuild your plan. Please try again."));
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -234,6 +325,65 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+
+      {user ? (
+        <section className={sectionClass}>
+          <h2 className="text-sm font-semibold text-white">Study plan intensity</h2>
+          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+            How much studying your plan asks for. The hours below come straight from the planner.
+            They are planned study time, not a promise of any grade. More hours only help if you
+            study actively: practice problems, past exams, and recall from memory.
+          </p>
+
+          <div role="radiogroup" aria-label="Study plan intensity" className="mt-4 space-y-2.5">
+            {PROFILE_ORDER.map((p) => {
+              const sample = samples[p.id];
+              const selected = profileId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setProfileId(p.id)}
+                  className={`w-full rounded-lg border p-4 text-left transition ${
+                    selected
+                      ? "border-zinc-500 bg-[#18181B]"
+                      : "border-[#27272A] bg-[#09090B] hover:border-zinc-600"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-zinc-100">{p.label}</span>
+                    {selected ? <span className="text-xs text-zinc-400">Selected</span> : null}
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-400">{p.description}</p>
+                  <p className="mt-2 text-xs leading-relaxed tabular-nums text-zinc-500">
+                    Quiz about {sample.quiz.hours} h, exam about {sample.exam.hours} h over{" "}
+                    {sample.exam.days} days, final about {sample.final.hours} h over{" "}
+                    {sample.final.days} days.
+                    {p.weeklyReviewMinutes > 0
+                      ? ` A ${p.weeklyReviewMinutes}-minute review for each class every week.`
+                      : ""}{" "}
+                    Up to {p.maxTasksPerDay} sessions a night.
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={applying}
+            onClick={() => void handleApplyProfile()}
+            className="mt-4 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
+          >
+            {applying ? "Rebuilding..." : "Use this and rebuild my plan"}
+          </button>
+          <p className="mt-2 text-xs text-zinc-500">
+            Finished work is kept. Anything unfinished is planned again.
+          </p>
+        </section>
+      ) : null}
 
       {user ? (
         <section className={sectionClass}>
