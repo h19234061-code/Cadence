@@ -5,7 +5,13 @@ import Link from "next/link";
 import { CalendarClock, Clock, Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { GEMS, type GemName } from "@/lib/gems";
 import type { CourseRecord, DeadlineRecord, StudyTaskRecord } from "@/lib/firestore";
-import { addDays, type DeadlineType } from "@/lib/scheduler";
+import { suggestTypeFromTitle } from "@/lib/classify";
+import {
+  addDays,
+  getStudyProfile,
+  type DeadlineType,
+  type StudyProfileId,
+} from "@/lib/scheduler";
 
 interface DeadlinesPostponeSectionProps {
   deadlines: DeadlineRecord[];
@@ -13,6 +19,8 @@ interface DeadlinesPostponeSectionProps {
   courseMap: Map<string, CourseRecord>;
   tasks: StudyTaskRecord[];
   today: string;
+  /** The chosen study setting, used to show real lead times. */
+  profileId?: StudyProfileId;
   postponingId: string | null;
   deletingId: string | null;
   onPostponeDeadline: (deadline: DeadlineRecord, newDueDate: string) => Promise<void>;
@@ -32,7 +40,7 @@ interface DeadlinesPostponeSectionProps {
 const DEADLINE_TYPE_LABEL: Record<DeadlineType, string> = {
   QUIZ: "Quiz",
   EXAM: "Exam",
-  FINAL: "Final",
+  FINAL: "Midterm or final",
   PROJECT: "Project",
   ASSIGNMENT: "Assignment",
 };
@@ -46,6 +54,7 @@ export function DeadlinesPostponeSection({
   courseMap,
   tasks,
   today,
+  profileId,
   postponingId,
   deletingId,
   onPostponeDeadline,
@@ -58,11 +67,20 @@ export function DeadlinesPostponeSection({
   const [newCourseName, setNewCourseName] = useState("");
   const [title, setTitle] = useState("");
   const [type, setType] = useState<DeadlineType>("EXAM");
+  const [typeChosen, setTypeChosen] = useState(false);
   const [dueDate, setDueDate] = useState(addDays(today, 7));
   const [isTbd, setIsTbd] = useState(false);
   const [recommendedGem, setRecommendedGem] = useState<GemName>("Concept Explorer");
   const [submitting, setSubmitting] = useState(false);
   const [tbdDates, setTbdDates] = useState<Record<string, string>>({});
+
+  const leadDays = getStudyProfile(profileId).lookbackDays;
+
+  const handleTitleChange = (value: string) => {
+    setTitle(value);
+    const suggested = suggestTypeFromTitle(value);
+    if (suggested && !typeChosen) setType(suggested);
+  };
 
   const tbdDeadlines = deadlines.filter((d) => d.is_tbd || !d.due_date);
   const scheduledDeadlines = deadlines.filter((d) => !d.is_tbd && Boolean(d.due_date));
@@ -99,6 +117,7 @@ export function DeadlinesPostponeSection({
         recommendedGem,
       });
       setTitle("");
+      setTypeChosen(false);
       setNewCourseName("");
       setIsTbd(false);
       setShowAddForm(false);
@@ -283,7 +302,7 @@ export function DeadlinesPostponeSection({
                   required
                   placeholder="e.g., Midterm 2"
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => handleTitleChange(e.target.value)}
                   className={FIELD_CLASS}
                 />
               </div>
@@ -292,14 +311,17 @@ export function DeadlinesPostponeSection({
                 <label className="mb-1 block text-xs text-zinc-400">Type</label>
                 <select
                   value={type}
-                  onChange={(e) => setType(e.target.value as DeadlineType)}
+                  onChange={(e) => {
+                    setType(e.target.value as DeadlineType);
+                    setTypeChosen(true);
+                  }}
                   className={FIELD_CLASS}
                 >
-                  <option value="QUIZ">Quiz (4-day plan)</option>
-                  <option value="EXAM">Exam (7-day plan)</option>
-                  <option value="FINAL">Final (12-day plan)</option>
+                  <option value="QUIZ">Quiz ({leadDays.QUIZ}-day plan)</option>
+                  <option value="EXAM">Exam ({leadDays.EXAM}-day plan)</option>
+                  <option value="FINAL">Midterm or final ({leadDays.FINAL}-day plan)</option>
                   <option value="PROJECT">Project (starts now)</option>
-                  <option value="ASSIGNMENT">Assignment (2-day plan)</option>
+                  <option value="ASSIGNMENT">Assignment ({leadDays.ASSIGNMENT}-day plan)</option>
                 </select>
               </div>
 
