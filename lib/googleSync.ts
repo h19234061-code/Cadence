@@ -7,9 +7,10 @@ import {
   type WeaknessLogRecord,
 } from "@/lib/firestore";
 import type { GemName } from "@/lib/gems";
+import { classifyTitle } from "@/lib/classify";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
-import { toCalendarDate, type DeadlineType, type StudyProfile } from "@/lib/scheduler";
+import { toCalendarDate, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences } from "@/lib/settings";
 
 const CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3";
@@ -78,57 +79,6 @@ function shouldSkipName(text: string, extraKeywords: string[] = []): boolean {
     extraKeywords.some((word) => lower.includes(word)) ||
     mentionsOldSchoolYear(lower)
   );
-}
-
-// ------------------------------------------------------------ classification
-
-function pickSubjectGem(text: string): GemName | null {
-  if (/\b(math|calc|calculus|algebra|geometry|trig|statistics|stats)\b/.test(text)) {
-    return "Math Boss Tutor";
-  }
-  if (/\b(science|bio|biology|chem|chemistry|phys|physics)\b/.test(text)) {
-    return "Science Mastery Tutor";
-  }
-  if (/\b(econ|economics|business|bus|accounting|finance)\b/.test(text)) {
-    return "Econ & Business Strategist";
-  }
-  if (/\b(english|eng|literature|writing|essay)\b/.test(text)) {
-    return "English & Writing Coach";
-  }
-  return null;
-}
-
-function classifyTitle(
-  lowerTitle: string,
-  lowerCourse: string
-): { type: DeadlineType; recommendedGem: GemName } {
-  const subjectGem = pickSubjectGem(`${lowerTitle} ${lowerCourse}`);
-
-  if (lowerTitle.includes("final")) {
-    return { type: "FINAL", recommendedGem: subjectGem ?? "Concept Explorer" };
-  }
-  if (
-    lowerTitle.includes("exam") ||
-    lowerTitle.includes("midterm") ||
-    /\btest\b/.test(lowerTitle)
-  ) {
-    return { type: "EXAM", recommendedGem: subjectGem ?? "Concept Explorer" };
-  }
-  if (lowerTitle.includes("quiz")) {
-    return { type: "QUIZ", recommendedGem: subjectGem ?? "Concept Explorer" };
-  }
-  if (
-    lowerTitle.includes("project") ||
-    lowerTitle.includes("paper") ||
-    lowerTitle.includes("lab") ||
-    lowerTitle.includes("presentation")
-  ) {
-    return { type: "PROJECT", recommendedGem: "Project & Assignment Architect" };
-  }
-  return {
-    type: "ASSIGNMENT",
-    recommendedGem: subjectGem ?? "Project & Assignment Architect",
-  };
 }
 
 // -------------------------------------------------------------------- errors
