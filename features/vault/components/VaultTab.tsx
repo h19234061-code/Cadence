@@ -9,8 +9,18 @@ import { fetchClassFiles, moveToClass, saveVaultItems } from "../repository";
 import { UNASSIGNED, type MaterialRole, type VaultDraft, type VaultFile } from "../types";
 import { ColdGateModal } from "./ColdGateModal";
 import { PriorityQueue } from "./PriorityQueue";
+import { UnassignedTriageDrawer } from "./UnassignedTriageDrawer";
 import { FIELD, pill, QuickPaste, ROLES } from "./QuickPaste";
 import { RetryToast, type Failure } from "./RetryToast";
+
+const SNOOZE_KEY = "cadence.vault.snoozeUntil";
+function readSnooze(): number {
+  try {
+    return Number(localStorage.getItem(SNOOZE_KEY));
+  } catch {
+    return 0; // Storage is blocked, so the normal limit applies.
+  }
+}
 
 type Course = { id: string; name: string };
 
@@ -20,7 +30,7 @@ export function VaultTab() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [role, setRole] = useState<MaterialRole | null>(null);
-  const [triage, setTriage] = useState(false);
+  const [triage, setTriage] = useState<"open" | "blocked" | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notice, setNotice] = useState("");
   const [drill, setDrill] = useState<{ classId: string; topicSlug?: string } | null>(null);
@@ -49,13 +59,14 @@ export function VaultTab() {
   if (!uid) return <p className="text-sm text-zinc-400">Sign in to open your vault.</p>;
 
   const save = async (draft: VaultDraft): Promise<boolean> => {
-    const result = await saveVaultItems(uid, [draft]);
+    const result = await saveVaultItems(uid, [draft], Date.now() < readSnooze());
     if (!result.ok) {
       // The form keeps its text, so Save is also the retry.
       setFailure({ action: "Saving", reason: result.error.message });
       return false;
     }
     const v = result.value;
+    if (v.blockedByBacklog) setTriage("blocked");
     const stripped = draft.visualRefs.length ? ` ${draft.visualRefs.length} visual(s) stripped.` : "";
     setNotice(v.blockedByBacklog
       ? "No Class is full. Triage it or pick a class."
@@ -70,8 +81,31 @@ export function VaultTab() {
     setFailure({ action: "Moving", reason: result.error.message, retry: () => void move(fileId, classId) });
   };
 
+  const moveMany = async (ids: string[], classId: string): Promise<void> => {
+    for (let i = 0; i < ids.length; i++) {
+      const result = await moveToClass(uid, ids[i], classId);
+      if (!result.ok) {
+        await load();
+        setTriage(null);
+        setFailure({ action: "Moving", reason: result.error.message, retry: () => void moveMany(ids.slice(i), classId) });
+        return;
+      }
+    }
+    await load();
+  };
+
+  const snooze = () => {
+    try {
+      localStorage.setItem(SNOOZE_KEY, String(Date.now() + 86_400_000));
+      setNotice("Limit snoozed for 24 hours. Save again.");
+    } catch {
+      setNotice("Your browser blocked the snooze. Assign or archive items instead.");
+    }
+    setTriage(null);
+  };
+
   const waiting = files.filter((f) => f.classId === UNASSIGNED);
-  const shown = files.filter((f) => (!role || f.materialRole === role) && (!triage || f.classId === UNASSIGNED));
+  const shown = files.filter((f) => (!role || f.materialRole === role));
   const groups = [{ id: UNASSIGNED, name: "No Class" }, ...courses]
     .map((c) => ({ ...c, files: shown.filter((f) => f.classId === c.id) }))
     .filter((c) => c.files.length);
@@ -82,11 +116,14 @@ export function VaultTab() {
         Vault {waiting.length > 0 && <span className="text-sm font-normal text-zinc-400">{waiting.length} in No Class</span>}
       </h1>
       <RetryToast failure={failure} />
+      {triage && (
+        <UnassignedTriageDrawer files={waiting} courses={courses} onMove={moveMany} onClose={() => setTriage(null)} onSnooze={triage === "blocked" ? snooze : undefined} />
+      )}
       {drill && <ColdGateModal uid={uid} files={files} {...drill} onClose={() => { setDrill(null); void load(); }} />}
       {waiting.length >= SOFT_CAP && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-800 bg-amber-950/30 px-3 py-2 text-sm text-amber-300">
           <span>{waiting.length} items have no class.</span>
-          <button type="button" onClick={() => setTriage(!triage)} className="rounded border border-amber-700 px-2 py-1">{triage ? "Show all" : "Triage Now"}</button>
+          <button type="button" onClick={() => setTriage("open")} className="rounded border border-amber-700 px-2 py-1">Triage Now</button>
         </div>
       )}
       <PriorityQueue uid={uid} files={files} courses={courses} onDrill={setDrill} />

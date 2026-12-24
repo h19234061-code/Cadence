@@ -51,13 +51,14 @@ function setParents(batch: ReturnType<typeof writeBatch>, f: Firestore, uid: str
 
 export function saveVaultItems(
   uid: string,
-  drafts: VaultDraft[]
+  drafts: VaultDraft[],
+  ignoreCap = false
 ): Promise<Result<SaveCounts & { blockedByBacklog: number }>> {
   return attempt(async (f) => {
     const now = new Date().toISOString();
     const existing = await readIndex(f, uid);
     const { writes, counts } = await planSave(drafts, existing, now);
-    let room = checkBacklog(existing).roomLeft;
+    let room = ignoreCap ? Number.POSITIVE_INFINITY : checkBacklog(existing).roomLeft;
     let blockedByBacklog = 0;
     const allowed = writes.filter((w) => {
       if (w.previous || w.entry.classId !== UNASSIGNED) return true;
