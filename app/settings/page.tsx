@@ -56,7 +56,7 @@ function sampleFor(profile: StudyProfile, today: string) {
     const dueDate = addDays(today, 40);
     const { tasks } = generateDeadlineTasks(
       { id: "sample", course_id: "sample", title: "Sample", type, due_date: dueDate },
-      { today, profile }
+      { today, profile, idFactory: () => "sample" }
     );
     const study = tasks.filter((t) => !t.is_finals_recall);
     const minutes = study.reduce((sum, t) => sum + t.duration_mins, 0);
