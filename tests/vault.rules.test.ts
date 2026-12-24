@@ -1,0 +1,96 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
+import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
+
+const hasEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+
+describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => {
+  let testEnv: RulesTestEnvironment;
+
+  beforeAll(async () => {
+    const rules = readFileSync(resolve(process.cwd(), "firestore.rules"), "utf8");
+    const [host, rawPort] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":");
+    testEnv = await initializeTestEnvironment({
+      projectId: "cadence-rules-test",
+      firestore: { rules, host, port: Number(rawPort) || 8080 },
+    });
+  });
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "users/alice/classes/c1/topics/calculus/files/f1"), {
+        id: "f1",
+        title: "Calc Notes",
+      });
+      await setDoc(doc(db, "users/alice/vaultIndex/f1"), {
+        fileId: "f1",
+        classId: "c1",
+        topicSlug: "calculus",
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await testEnv.cleanup();
+  });
+
+  it("allows owner read and write across vault files, unassigned bucket, and vaultIndex", async () => {
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+    await assertSucceeds(getDoc(doc(aliceDb, "users/alice/classes/c1/topics/calculus/files/f1")));
+    await assertSucceeds(getDoc(doc(aliceDb, "users/alice/vaultIndex/f1")));
+
+    await assertSucceeds(
+      setDoc(doc(aliceDb, "users/alice/classes/unassigned/topics/general/files/f2"), {
+        id: "f2",
+        title: "Loose Note",
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(aliceDb, "users/alice/vaultIndex/f2"), {
+        fileId: "f2",
+        classId: "unassigned",
+        topicSlug: "general",
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(aliceDb, "users/alice/vaultIndex/f2")));
+  });
+
+  it("denies cross-user read, write, and delete", async () => {
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+
+    await assertFails(getDoc(doc(bobDb, "users/alice/classes/c1/topics/calculus/files/f1")));
+    await assertFails(getDoc(doc(bobDb, "users/alice/vaultIndex/f1")));
+    await assertFails(
+      setDoc(doc(bobDb, "users/alice/classes/c1/topics/calculus/files/f1"), {
+        id: "f1",
+        title: "Tampered",
+      })
+    );
+    await assertFails(
+      setDoc(doc(bobDb, "users/alice/vaultIndex/f99"), {
+        fileId: "f99",
+      })
+    );
+    await assertFails(deleteDoc(doc(bobDb, "users/alice/vaultIndex/f1")));
+  });
+
+  it("denies unauthenticated access and non-user root paths", async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+    await assertFails(getDoc(doc(anonDb, "users/alice/classes/c1/topics/calculus/files/f1")));
+    await assertFails(setDoc(doc(anonDb, "users/alice/vaultIndex/f2"), { fileId: "f2" }));
+    await assertFails(getDoc(doc(aliceDb, "vaultIndex/f1")));
+    await assertFails(setDoc(doc(aliceDb, "public/test"), { ok: true }));
+  });
+});
