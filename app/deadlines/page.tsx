@@ -8,6 +8,7 @@ import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostpo
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
 import { friendlyError } from "@/lib/friendlyError";
+import { suggestTypeFromTitle } from "@/lib/classify";
 import {
   createDeadlineWithSchedule,
   deleteDeadlineAndTasks,
@@ -43,7 +44,7 @@ function startWindows(profile: StudyProfile) {
   return [
     { type: "Quiz", window: `Starts ${days.QUIZ} days before it's due` },
     { type: "Exam", window: `Starts ${days.EXAM} days before it's due` },
-    { type: "Final", window: `Starts ${days.FINAL} days before it's due` },
+    { type: "Midterm or final", window: `Starts ${days.FINAL} days before it's due` },
     { type: "Assignment", window: `Starts ${days.ASSIGNMENT} days before it's due` },
     { type: "Project", window: "Starts right away" },
   ];
@@ -232,6 +233,57 @@ export default function DeadlinesPage() {
     }
   };
 
+  const changeTypes = async (targets: DeadlineRecord[], type: DeadlineType) => {
+    if (!user || targets.length === 0) return;
+    setPostponingId(targets[0].id);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    let list = activeDeadlines;
+    let current = activeTasks;
+    const found: ScheduleWarning[] = [];
+    try {
+      for (const target of targets) {
+        const updated: DeadlineRecord = { ...target, type, updated_at: new Date().toISOString() };
+        const nextList = list.map((d) => (d.id === target.id ? updated : d));
+        let nextTasks: Parameters<typeof syncScheduleChanges>[0]["nextTasks"] = current;
+        // Past or undated deadlines only get the new label, so their sessions stay as they are.
+        if (!updated.is_tbd && updated.due_date && updated.due_date >= today) {
+          const rebuilt = rescheduleDeadline(target, updated, current, {
+            today,
+            deadlines: nextList.filter((d) => !d.is_tbd && Boolean(d.due_date)),
+            weaknessLogs: activeWeaknessLogs,
+            profile,
+          });
+          nextTasks = rebuilt.tasks;
+          found.push(...rebuilt.warnings);
+        }
+        current = await syncScheduleChanges({
+          uid: user.uid,
+          previousTaskIds: current.map((t) => t.id),
+          previousTasks: current,
+          nextTasks,
+          updatedDeadline: updated,
+        });
+        list = nextList;
+        setDeadlines(list);
+        setTasks(current);
+      }
+      setWarnings(found);
+      setStatusBanner(`Updated ${targets.length === 1 ? `"${targets[0].title}"` : `${targets.length} deadlines`}.`);
+    } catch (err) {
+      setErrorBanner(friendlyError(err, "Couldn't change the type. Please try again."));
+    } finally {
+      setPostponingId(null);
+    }
+  };
+
+  const mislabeled = activeDeadlines.filter(
+    (d) =>
+      d.type === "EXAM" &&
+      suggestTypeFromTitle(d.title) === "FINAL" &&
+      (!d.due_date || d.due_date >= today)
+  );
+
   const handleSyncGoogle = async () => {
     if (!user) return;
     setSyncingGoogle(true);
@@ -409,6 +461,17 @@ export default function DeadlinesPage() {
         </div>
       ) : null}
 
+      {!loading && mislabeled.length > 0 ? (
+        <button
+          type="button"
+          disabled={postponingId !== null || deletingId !== null}
+          onClick={() => void changeTypes(mislabeled, "FINAL")}
+          className="rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 disabled:opacity-50"
+        >
+          Fix {mislabeled.length} {mislabeled.length === 1 ? "midterm" : "midterms"} saved as Exam
+        </button>
+      ) : null}
+
       {loading ? (
         <div className="flex items-center justify-center rounded-xl border border-[#27272A] bg-[#111114] p-10 text-xs text-zinc-400">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-zinc-400" />
@@ -416,6 +479,7 @@ export default function DeadlinesPage() {
         </div>
       ) : user ? (
         <DeadlinesPostponeSection
+          onChangeType={(deadline, type) => void changeTypes([deadline], type)}
           deadlines={activeDeadlines}
           courses={activeCourses}
           courseMap={courseMap}

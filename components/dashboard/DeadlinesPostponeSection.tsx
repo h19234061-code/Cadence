@@ -26,6 +26,7 @@ interface DeadlinesPostponeSectionProps {
   onPostponeDeadline: (deadline: DeadlineRecord, newDueDate: string) => Promise<void>;
   onScheduleTbdDeadline?: (deadline: DeadlineRecord, newDueDate: string) => Promise<void>;
   onDeleteDeadline?: (deadline: DeadlineRecord) => Promise<void>;
+  onChangeType?: (deadline: DeadlineRecord, type: DeadlineType) => void;
   onCreateDeadline: (payload: {
     courseName: string;
     courseId?: string;
@@ -48,6 +49,35 @@ const DEADLINE_TYPE_LABEL: Record<DeadlineType, string> = {
 const FIELD_CLASS =
   "w-full rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500 [color-scheme:dark]";
 
+function TypePicker({
+  deadline,
+  disabled,
+  onChange,
+}: {
+  deadline: DeadlineRecord;
+  disabled: boolean;
+  onChange?: (deadline: DeadlineRecord, type: DeadlineType) => void;
+}) {
+  if (!onChange) {
+    return <span className="text-xs text-zinc-500">{DEADLINE_TYPE_LABEL[deadline.type] ?? deadline.type}</span>;
+  }
+  return (
+    <select
+      value={deadline.type}
+      disabled={disabled}
+      aria-label={`Type of ${deadline.title}`}
+      onChange={(e) => onChange(deadline, e.target.value as DeadlineType)}
+      className="rounded-lg border border-[#27272A] bg-[#111114] px-1.5 py-1 text-xs text-zinc-300 disabled:opacity-50 [color-scheme:dark]"
+    >
+      {Object.entries(DEADLINE_TYPE_LABEL).map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function DeadlinesPostponeSection({
   deadlines,
   courses,
@@ -60,6 +90,7 @@ export function DeadlinesPostponeSection({
   onPostponeDeadline,
   onScheduleTbdDeadline,
   onDeleteDeadline,
+  onChangeType,
   onCreateDeadline,
 }: DeadlinesPostponeSectionProps) {
   const [showAddForm, setShowAddForm] = useState(false);
@@ -160,9 +191,11 @@ export function DeadlinesPostponeSection({
                         {course?.name ?? "Course"}
                       </span>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-zinc-500">
-                          {DEADLINE_TYPE_LABEL[dl.type] ?? dl.type}
-                        </span>
+                        <TypePicker
+                          deadline={dl}
+                          disabled={postponingId !== null || deletingId !== null}
+                          onChange={onChangeType}
+                        />
                         <button
                           type="button"
                           disabled={isBusy}
@@ -423,9 +456,11 @@ export function DeadlinesPostponeSection({
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-zinc-500">
-                          {DEADLINE_TYPE_LABEL[dl.type] ?? dl.type}
-                        </span>
+                        <TypePicker
+                          deadline={dl}
+                          disabled={postponingId !== null || deletingId !== null}
+                          onChange={onChangeType}
+                        />
                         <button
                           type="button"
                           disabled={isBusy}

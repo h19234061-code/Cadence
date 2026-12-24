@@ -13,7 +13,7 @@ interface UpcomingPlanProps {
 const TYPE_LABEL: Record<string, string> = {
   QUIZ: "Quiz",
   EXAM: "Exam",
-  FINAL: "Final",
+  FINAL: "Midterm or final",
   PROJECT: "Project",
   ASSIGNMENT: "Assignment",
 };
