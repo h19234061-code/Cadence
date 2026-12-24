@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useGeminiKey } from "@/lib/geminiKey";
+import { scheduleMissedReview } from "@/lib/missedReview";
 import { recordDrill } from "../repository";
 import { retrieveMaterials } from "../retrieval";
 import type { VaultFile } from "../types";
@@ -77,7 +78,13 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
       result = await recordDrill(uid, inTopic, score, score < 1);
     }
     setBusy(false);
-    if (result.ok) return onClose();
+    if (result.ok) {
+      const missed = mixed
+        ? topics.filter((t) => (scoreFor(t) ?? 1) < 1)
+        : overall < 0.6 && topicSlug ? [topicSlug] : [];
+      for (const topic of missed) scheduleMissedReview(uid, classId, topic);
+      return onClose();
+    }
     setFailure({ action: "Saving your score", reason: result.error.message, retry: () => void finish() });
   };
 

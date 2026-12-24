@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarClock, Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
+import { CalendarPicks } from "@/components/CalendarPicks";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
@@ -24,6 +25,7 @@ import type { GemName } from "@/lib/gems";
 import {
   describeSyncResult,
   GoogleSyncError,
+  type CalendarPick,
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
 import {
@@ -83,6 +85,7 @@ export default function DeadlinesPage() {
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
   const [postponingId, setPostponingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [calendarPicks, setCalendarPicks] = useState<CalendarPick[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
@@ -304,6 +307,7 @@ export default function DeadlinesPage() {
       setDeadlines(result.deadlines);
       setTasks(result.tasks);
       markSynced(user.uid);
+      setCalendarPicks(result.picks);
       setStatusBanner(describeSyncResult(result));
     } catch (err) {
       setErrorBanner(
@@ -437,6 +441,18 @@ export default function DeadlinesPage() {
           </button>
         </div>
       ) : null}
+
+      <CalendarPicks
+        picks={calendarPicks}
+        input={user ? { uid: user.uid, today, courses, deadlines, tasks, weaknessLogs, profile } : null}
+        onChange={setCalendarPicks}
+        onImported={(state) => {
+          setCourses(state.courses);
+          setDeadlines(state.deadlines);
+          setTasks(state.tasks);
+        }}
+        onError={setErrorBanner}
+      />
 
       {errorBanner ? (
         <div

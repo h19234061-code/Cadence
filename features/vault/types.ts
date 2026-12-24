@@ -45,6 +45,8 @@ export interface VaultFile extends Omit<VaultDraft, "classId" | "topic"> {
   createdAt: string;
   updatedAt: string;
   confidenceScore?: number; // 0 to 1, from the last Cold Gate
+  /** Passed drills in a row, used to space reviews. */
+  drillStreak?: number;
   lastDrilledAt?: string;
   unassistedCheckRequired?: boolean;
 }

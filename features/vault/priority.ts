@@ -30,10 +30,18 @@ export function buildQueue(items: QueueItem[], budgetMinutes: number, now: Date 
   const days = (item: QueueItem) => Math.floor(hoursLeft(item) / 24);
   const risk = (item: QueueItem) => (item.unassistedCheckRequired || item.decayState === "overdue" ? 0 : 1);
 
+  // Anything more than three weeks away waits behind what is close, however big it is.
+  const far = (item: QueueItem) => (days(item) > 21 ? 1 : 0);
+
+  // A missed topic counts as three days closer, a well-known one as three days further off.
+  const nearness = (item: QueueItem) =>
+    days(item) + (risk(item) === 0 ? -3 : item.confidenceScore >= 0.8 ? 3 : 0);
+
   const sorted = [...items].sort(
     (a, b) =>
+      far(a) - far(b) ||
       TIER[a.kind] - TIER[b.kind] ||
-      days(a) - days(b) ||
+      nearness(a) - nearness(b) ||
       risk(a) - risk(b) ||
       a.confidenceScore - b.confidenceScore ||
       a.id.localeCompare(b.id)

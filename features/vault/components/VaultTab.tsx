@@ -5,7 +5,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { fetchCoursesLite } from "@/lib/tutorContext";
 import { friendlyError } from "@/lib/friendlyError";
 import { SOFT_CAP } from "../backlog";
-import { fetchClassFiles, moveToClass, saveVaultItems } from "../repository";
+import { deleteFile, fetchClassFiles, moveToClass, saveVaultItems } from "../repository";
 import { UNASSIGNED, type MaterialRole, type VaultDraft, type VaultFile } from "../types";
 import { ColdGateModal } from "./ColdGateModal";
 import { PriorityQueue } from "./PriorityQueue";
@@ -94,6 +94,13 @@ export function VaultTab() {
     await load();
   };
 
+  const remove = async (file: VaultFile): Promise<void> => {
+    if (!window.confirm(`Delete "${file.title}"? This can't be undone.`)) return;
+    const result = await deleteFile(uid, file);
+    if (result.ok) return load();
+    setFailure({ action: "Deleting", reason: result.error.message, retry: () => void remove(file) });
+  };
+
   const snooze = () => {
     try {
       localStorage.setItem(SNOOZE_KEY, String(Date.now() + 86_400_000));
@@ -152,7 +159,12 @@ export function VaultTab() {
               </h3>
               {group.files.filter((f) => f.topicSlug === topic).map((file) => (
                 <div key={file.id} className="mt-1 flex items-center justify-between gap-3 text-sm">
-                  <span className="truncate">{file.title}</span>
+                  <details className="min-w-0 flex-1">
+                    <summary className="cursor-pointer truncate">{file.title}</summary>
+                    {file.truncated && <p className="text-xs text-amber-300">Cut off at 60,000 characters.</p>}
+                    <p className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs text-zinc-400">{file.text}</p>
+                    <button type="button" onClick={() => void remove(file)} className="text-xs text-red-300">Delete</button>
+                  </details>
                   {group.id === UNASSIGNED && (
                     <select aria-label={`Class for ${file.title}`} value="" onChange={(e) => void move(file.id, e.target.value)} className={`${FIELD} !w-40 shrink-0`}>
                       <option value="" disabled>Assign class</option>

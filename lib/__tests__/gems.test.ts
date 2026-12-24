@@ -34,9 +34,9 @@ Your setup for the alternating series test is spot on, but you dropped the negat
 Try confirming the corrected numeric bound now.`;
 
   const parsed = parseTutorResponse(raw, 1, 0);
-  assert.equal(parsed.level, 4);
-  assert.equal(parsed.streak, 2);
-  assert.equal(parsed.streakTarget, 4);
+  assert.equal(parsed.level, 1);
+  assert.equal(parsed.streak, 0);
+  assert.equal(parsed.streakTarget, 3);
   assert.equal(parsed.hasYellowCard, true);
   assert.equal(
     parsed.yellowCardReason,

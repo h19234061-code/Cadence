@@ -1,3 +1,4 @@
+import { GEMINI_MODEL } from "@/lib/model";
 import { NextResponse } from "next/server";
 import {
   GoogleGenerativeAI,
@@ -271,7 +272,7 @@ export async function POST(request: Request) {
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash",
+      model: GEMINI_MODEL,
       systemInstruction,
     });
 

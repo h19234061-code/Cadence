@@ -36,6 +36,8 @@ export interface DeadlineRecord extends DeadlineInput {
   recommended_gem: GemName;
   is_tbd?: boolean;
   google_event_id?: string;
+  /** The date Google last reported. Lets Sync tell a moved event from a date you changed here. */
+  google_due_date?: string;
   created_at: string;
   updated_at: string;
 }
@@ -307,6 +309,7 @@ export async function createDeadlineWithSchedule(params: {
   dueDate: string;
   isTbd?: boolean;
   googleEventId?: string;
+  googleDueDate?: string;
   recommendedGem: GemName;
   notesText?: string;
   existingDeadlines: DeadlineRecord[];
@@ -331,6 +334,7 @@ export async function createDeadlineWithSchedule(params: {
     due_date: isTbd ? "" : params.dueDate,
     is_tbd: isTbd,
     google_event_id: params.googleEventId,
+    google_due_date: params.googleDueDate,
     recommended_gem: params.recommendedGem,
     notes_text: params.notesText ?? null,
     created_at: now,

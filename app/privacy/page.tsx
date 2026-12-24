@@ -7,11 +7,11 @@ export const metadata = {
 const sections = [
   {
     title: "What Cadence reads from Google",
-    body: "When you tap Sync, Cadence reads your Google Calendar events for the next 30 days, plus your Google Classroom classes and assignments. It can only read them. It never changes, creates, or deletes anything in your Google account, and it only looks when you tap Sync.",
+    body: "When you tap Sync, Cadence reads your upcoming Google Calendar events (up to about six months ahead), plus your Google Classroom classes, assignments and announcements (relevant ones are saved to your Vault). It can only read them. It never changes, creates, or deletes anything in your Google account, and it only looks when you tap Sync.",
   },
   {
     title: "What Cadence stores",
-    body: "Your classes, deadlines, study plan, tutor chats, and mistake log are saved in Google Firebase (Cloud Firestore) under your account. Security rules are set so each signed-in person can read and write only their own data.",
+    body: "Your classes, deadlines, study plan, tutor chats, and mistake log are saved in Google Firebase (Cloud Firestore) under your account, with a copy kept in this browser so it works offline. Security rules are set so each signed-in person can read and write only their own data.",
   },
   {
     title: "The AI tutor",

@@ -292,6 +292,16 @@ export function getStreakTargetForLevel(level: number): number {
   return level >= 4 ? 4 : 3;
 }
 
+export type AnswerGrade = "correct" | "slip" | "wrong" | "none";
+
+/** The mastery rules, applied by the app: the tutor only judges the latest answer. Level 6 means mastered. */
+export function applyGrade(level: number, streak: number, grade: AnswerGrade) {
+  if (grade === "wrong") return { level, streak: 0 };
+  if (grade !== "correct" || level >= 6) return { level, streak };
+  const next = streak + 1;
+  return next >= getStreakTargetForLevel(level) ? { level: level + 1, streak: 0 } : { level, streak: next };
+}
+
 /**
  * Builds the runtime system prompt combining the Gem's canonical instruction with
  * current session state, active mode, class notes, and weakness log context.
@@ -349,6 +359,8 @@ export function buildGemSystemInstruction(params: {
   sections.push(
     "",
     "IMPORTANT FORMATTING REMINDERS:",
+    "- End EVERY reply with exactly one line: [GRADE: correct], [GRADE: slip], [GRADE: wrong] or [GRADE: none]. It judges only the student's latest message. Use slip for a Yellow Card. Use none if they did not answer a question you asked (a greeting, their own question, a request for help, a reset).",
+    "- The app calculates level and streak from that grade using the rules above, so grade honestly.",
     "- Always start your reply with the updated `[Level X | Streak: Y/Z]` header.",
     "- If issuing a Yellow Card for a minor arithmetic, unit, or wording slip while core logic is intact, explicitly include `[YELLOW CARD]` and keep streak Y preserved.",
     "- If diagnosing a genuine conceptual mistake, emit `[WEAKNESS_LOG: concept=\"...\" | mistake=\"...\" | hook=\"...\"]` on its own line."
@@ -366,36 +378,19 @@ export function parseTutorResponse(
   fallbackLevel: number,
   fallbackStreak: number
 ): ParsedTutorResponse {
-  let level = Math.min(6, Math.max(1, fallbackLevel));
-  let streak = Math.max(0, fallbackStreak);
-  let streakTarget = getStreakTargetForLevel(level);
-
-  const headerMatch = rawText.match(
-    /\[\s*Level\s+(\d+)\s*\|\s*Streak:\s*(\d+)\s*\/\s*(\d+)\s*\]/i
-  );
-  if (headerMatch) {
-    const parsedLevel = Number(headerMatch[1]);
-    const parsedStreak = Number(headerMatch[2]);
-    const parsedTarget = Number(headerMatch[3]);
-    if (Number.isFinite(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 6) {
-      level = parsedLevel;
-    }
-    if (Number.isFinite(parsedStreak) && parsedStreak >= 0) {
-      streak = parsedStreak;
-    }
-    if (Number.isFinite(parsedTarget) && parsedTarget > 0) {
-      streakTarget = parsedTarget;
-    } else {
-      streakTarget = getStreakTargetForLevel(level);
-    }
-  }
-
+  const startLevel = Math.min(6, Math.max(1, fallbackLevel));
   const yellowCardMatch = rawText.match(/\[YELLOW CARD(?:\s*[—–-]\s*([^\]]+))?\]/i);
-  const hasYellowCard = Boolean(yellowCardMatch);
+  const tags = [...rawText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
+  // No tag means no change: a level is never awarded on the model's say-so.
+  let grade = (tags.at(-1)?.[1].toLowerCase() ?? "none") as AnswerGrade;
+  if (grade === "correct" && yellowCardMatch) grade = "slip";
+  const { level, streak } = applyGrade(startLevel, Math.max(0, fallbackStreak), grade);
+  const streakTarget = getStreakTargetForLevel(level);
+  const hasYellowCard = grade === "slip" || Boolean(yellowCardMatch);
   const yellowCardReason = yellowCardMatch?.[1]?.trim() || (hasYellowCard ? "Minor slip — core logic intact, streak preserved" : null);
 
   const weaknessLogs: ParsedWeaknessTag[] = [];
-  const weaknessRegex = /\[WEAKNESS_LOG:\s*([^\]]+)\]/gi;
+  const weaknessRegex = /\[WEAKNESS_LOG:\s*((?:"[^"]*"|[^\]"])+)\]/gi;
   let match: RegExpExecArray | null;
   while ((match = weaknessRegex.exec(rawText)) !== null) {
     const body = match[1];
@@ -416,10 +411,16 @@ export function parseTutorResponse(
     }
   }
 
-  const cleanText = rawText
-    .replace(/\[WEAKNESS_LOG:\s*[^\]]+\]/gi, "")
+  const header = `[Level ${level} | Streak: ${streak}/${streakTarget}]`;
+  const headerPattern = /\[\s*Level\s+\d+\s*\|\s*Streak:\s*\d+\s*\/\s*\d+\s*\]/gi;
+  const body = rawText
+    .replace(/\[WEAKNESS_LOG:\s*(?:"[^"]*"|[^\]"])+\]/gi, "")
+    .replace(/\[GRADE:[^\]]*\]/gi, "")
+    .replace(headerPattern, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  // The header shows the app's numbers, not the model's.
+  const cleanText = `${header}\n${body}`;
 
   return {
     rawText,

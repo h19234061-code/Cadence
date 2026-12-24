@@ -1,3 +1,4 @@
+import { GEMINI_MODEL } from "@/lib/model";
 import { NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "No material to drill." }, { status: 400 });
     }
     const model = new GoogleGenerativeAI(key).getGenerativeModel({
-      model: "gemini-2.5-flash",
+      model: GEMINI_MODEL,
       generationConfig: { responseMimeType: "application/json" },
     });
     const result = await model.generateContent(`${PROMPT}${mixed === true ? MIXED : ""}\n\n<material>\n${material.slice(0, 20000)}\n</material>`);

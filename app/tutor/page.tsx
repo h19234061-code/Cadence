@@ -1,5 +1,7 @@
 "use client";
 
+import { scheduleMissedReview } from "@/lib/missedReview";
+
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -211,12 +213,11 @@ function TutorWorkspaceInner() {
         }
         setErrorBanner(null);
       })
-      .catch((err) => {
+      .catch(() => {
         if (cancelled) return;
         setErrorBanner(
-          friendlyError(err, "Couldn't load your session. Please try again.")
+          "Couldn't load your session. Reload the page to retry. Nothing has been overwritten."
         );
-        setSessionState((prev) => ({ ...prev, loadedKey: loadKey }));
       });
 
     return () => {
@@ -275,7 +276,7 @@ function TutorWorkspaceInner() {
   ) => {
     const trimmed = textToSend.trim();
     if (!trimmed && attachments.length === 0) return;
-    if (!geminiKey) return;
+    if (!geminiKey || loadingSession) return;
 
     const effectiveMode = overrideMode ?? activeMode;
     setSending(true);
@@ -354,7 +355,7 @@ function TutorWorkspaceInner() {
       }));
 
       // Persist session + auto-save any parsed [WEAKNESS_LOG: ...] entries to Firestore
-      if (user) {
+      if (user) try {
         const now = new Date().toISOString();
         await saveChatSession(user.uid, {
           id: sessionId,
@@ -377,10 +378,17 @@ function TutorWorkspaceInner() {
             entries: data.weaknessLogs,
           });
           setWeaknessLogs((prev) => [...savedLogs, ...prev]);
+          scheduleMissedReview(
+            user.uid,
+            taskContext?.courseId ?? freeCourseId,
+            data.weaknessLogs[0].concept
+          );
           setAutoSaveToast(
             `Saved ${savedLogs.length} new weakness log(s).`
           );
         }
+      } catch (err) {
+        setErrorBanner(friendlyError(err, "You got a reply, but it couldn't be saved."));
       }
     } catch (err) {
       setErrorBanner(
@@ -492,7 +500,7 @@ function TutorWorkspaceInner() {
   };
 
   const handleSaveNotes = async () => {
-    if (!user) return;
+    if (!user || loadingSession) return;
     const now = new Date().toISOString();
     await saveChatSession(user.uid, {
       id: sessionId,

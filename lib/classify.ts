@@ -32,13 +32,26 @@ export function mentionsOldSchoolYear(lower: string, now: Date = new Date()): bo
   return years.some((year) => year < schoolYearStart);
 }
 
+/** Whole-word (or whole-phrase) match, so "9a" doesn't hit "9am" and "6th" doesn't hit "16th". */
+function containsWord(text: string, word: string, allowPlural = false): boolean {
+  const escaped = word.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!escaped) return false;
+  const ending = allowPlural ? "(?:'s|’s|s)?" : "";
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}${ending}(?![\\p{L}\\p{N}])`, "u").test(
+    text.toLowerCase()
+  );
+}
+
+/** The person's own skip words from Settings. */
+export function matchesIgnoreWord(text: string, words: string[]): boolean {
+  return words.some((word) => containsWord(text, word));
+}
+
+/** Built-in and personal skip words. For calendars, calendar events and class names only. */
 export function shouldSkipName(text: string, extraKeywords: string[] = []): boolean {
-  const lower = text.toLowerCase();
   return (
-    SKIP_KEYWORDS.some((word) => lower.includes(word)) ||
-    PERSONAL_SKIP_KEYWORDS.some((word) => lower.includes(word)) ||
-    extraKeywords.some((word) => lower.includes(word)) ||
-    mentionsOldSchoolYear(lower)
+    [...SKIP_KEYWORDS, ...PERSONAL_SKIP_KEYWORDS].some((word) => containsWord(text, word, true)) ||
+    matchesIgnoreWord(text, extraKeywords)
   );
 }
 

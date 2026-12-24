@@ -17,6 +17,7 @@ import { currentSchoolYear } from "@/lib/schoolYear";
 import {
   describeSyncResult,
   GoogleSyncError,
+  type CalendarPick,
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
 import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
@@ -24,11 +25,13 @@ import { markSynced, useLastSynced } from "@/lib/syncState";
 import { tutorHrefForTask } from "@/lib/taskLinks";
 import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
+import { CalendarPicks } from "@/components/CalendarPicks";
 import { ColdReviewSection } from "@/components/dashboard/ColdReviewSection";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { EveningMissionsSection } from "@/components/dashboard/EveningMissionsSection";
 import { RecentSessions } from "@/components/dashboard/RecentSessions";
 import { FirstRunChecklist } from "@/components/dashboard/FirstRunChecklist";
+import { TimeLimit } from "@/components/dashboard/TimeLimit";
 import { TodayPlan } from "@/components/dashboard/TodayPlan";
 import { UpcomingPlan } from "@/components/dashboard/UpcomingPlan";
 import {
@@ -82,6 +85,7 @@ export default function DailyDashboardPage() {
   const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
   const profile = getStudyProfile(profileId);
 
+  const [calendarPicks, setCalendarPicks] = useState<CalendarPick[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
@@ -575,6 +579,7 @@ export default function DailyDashboardPage() {
       );
       setTasks(result.tasks);
       markSynced(user.uid);
+      setCalendarPicks(result.picks);
       setStatusBanner(describeSyncResult(result));
     } catch (err) {
       setErrorBanner(
@@ -683,6 +688,18 @@ export default function DailyDashboardPage() {
         </div>
       ) : null}
 
+      <CalendarPicks
+        picks={calendarPicks}
+        input={user ? { uid: user.uid, today, courses, deadlines, tasks, weaknessLogs, profile } : null}
+        onChange={setCalendarPicks}
+        onImported={(state) => {
+          setCourses(state.courses);
+          setDeadlines([...state.deadlines].sort((a, b) => (a.due_date || "").localeCompare(b.due_date || "")));
+          setTasks(state.tasks);
+        }}
+        onError={setErrorBanner}
+      />
+
       {errorBanner ? (
         <div
           role="alert"
@@ -736,7 +753,11 @@ export default function DailyDashboardPage() {
         </div>
       ) : (
         <>
-                    <TodayPlan
+          {user && !loadingData ? (
+            <TimeLimit tasks={activeTasks} today={today} courseName={(id) => courseMap.get(id)?.name} />
+          ) : null}
+
+          <TodayPlan
             coldReviews={coldReviews}
             todayMissions={todayEveningMissions}
             allTasks={activeTasks}

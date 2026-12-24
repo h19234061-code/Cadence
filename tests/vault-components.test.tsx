@@ -23,8 +23,8 @@ const mockMoveToClass = vi.fn<
   (uid: string, fileId: string, classId: string) => Promise<{ ok: true; value: undefined }>
 >(async () => ({ ok: true as const, value: undefined }));
 const mockFetchDeadlinesLite = vi.fn(async () => [
-  { id: "d1", course_id: "c1", title: "Final", type: "FINAL", due_date: "2027-01-20", is_tbd: false },
-  { id: "d2", course_id: "c2", title: "Quiz", type: "QUIZ", due_date: new Date(Date.now() + 12 * 3_600_000).toISOString(), is_tbd: false },
+  { id: "d1", course_id: "c1", title: "Final", type: "FINAL", due_date: new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("en-CA"), is_tbd: false },
+  { id: "d2", course_id: "c2", title: "Quiz", type: "QUIZ", due_date: new Date().toLocaleDateString("en-CA"), is_tbd: false },
 ]);
 const mockFetchCoursesLite = vi.fn(async () => [
   { id: "c1", name: "Calculus" },

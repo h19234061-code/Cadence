@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { friendlyError } from "@/lib/friendlyError";
 import type { DeadlineType } from "@/lib/scheduler";
 import { fetchDeadlinesLite, type DeadlineLite } from "@/lib/tutorContext";
+import { isReviewDue } from "../spacing";
 import { buildQueue, KIND_FROM_DEADLINE, type QueueItem } from "../priority";
 import { UNASSIGNED, type VaultFile } from "../types";
 import { FIELD, pill } from "./QuickPaste";
@@ -56,7 +57,7 @@ export function PriorityQueue({ uid, files, courses, onDrill }: Props) {
       kind: next && isType(next.type) ? KIND_FROM_DEADLINE[next.type] : "decay_only",
       dueAt: next ? `${next.due_date.slice(0, 10)}T23:59` : null,
       unassistedCheckRequired: group.some((f) => f.unassistedCheckRequired),
-      decayState: group.some((f) => f.decayState === "overdue") ? "overdue" : "fresh",
+      decayState: group.some((f) => f.decayState === "overdue" || isReviewDue(f, now)) ? "overdue" : "fresh",
       confidenceScore: Math.min(...group.map((f) => f.confidenceScore ?? 0)),
       minutes: DRILL_MINUTES,
     };

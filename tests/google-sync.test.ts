@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesIgnoreWord, shouldSkipName } from "@/lib/classify";
+import type { DeadlineRecord, StudyTaskRecord } from "@/lib/firestore";
+import { syncGoogleCalendarAndClassroom } from "@/lib/googleSync";
+import { buildScheduleForDeadlines } from "@/lib/scheduler";
+
+const mocks = vi.hoisted(() => ({
+  create: vi.fn(),
+  save: vi.fn(),
+  words: [] as string[],
+  snap: { courses: [] as unknown[], deadlines: [] as unknown[], tasks: [] as unknown[] },
+}));
+
+vi.mock("@/lib/firebase", () => ({
+  signInForGoogleSync: async () => ({ accessToken: "t", userCredential: { user: { uid: "u1" } } }),
+}));
+vi.mock("@/lib/firestore", () => ({
+  createDeadlineWithSchedule: mocks.create,
+  syncScheduleChanges: mocks.save,
+  scheduleTbdDeadline: vi.fn(),
+  fetchDashboardSnapshot: async () => mocks.snap,
+}));
+vi.mock("@/lib/settings", () => ({
+  fetchSyncPreferences: async () => ({ ignore_keywords: mocks.words, ignored_event_ids: [] }),
+}));
+vi.mock("@/features/vault/announcements", () => ({
+  fetchAnnouncements: async () => ({ status: "ok", items: [] }),
+}));
+vi.mock("@/features/vault/repository", () => ({ saveVaultItems: vi.fn() }));
+
+const TODAY = new Date().toLocaleDateString("en-CA");
+const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString("en-CA");
+
+interface FakeEvent { recurringEventId?: string; id: string; summary: string; start: { date: string } }
+interface FakeWork { id: string; title: string; dueDate: { year: number; month: number; day: number } }
+
+function google(events: FakeEvent[], work: FakeWork[] = []) {
+  vi.stubGlobal("fetch", async (url: string) => {
+    const body = url.includes("calendarList") ? { items: [{ id: "c", summary: "School" }] }
+      : url.includes("/events") ? { items: events }
+      : url.includes("studentSubmissions") ? {}
+      : url.includes("/courseWork") ? { courseWork: work }
+      : { courses: [{ id: "g1", name: "History" }] };
+    return new Response(JSON.stringify(body));
+  });
+}
+
+const event = (id: string, summary: string, days: number): FakeEvent => ({
+  id, summary, start: { date: inDays(days) },
+});
+const work = (id: string, title: string): FakeWork => {
+  const [year, month, day] = inDays(5).split("-").map(Number);
+  return { id, title, dueDate: { year, month, day } };
+};
+
+const run = (deadlines: DeadlineRecord[] = [], tasks: StudyTaskRecord[] = []) => (
+  (mocks.snap = { courses: [], deadlines, tasks }),
+  syncGoogleCalendarAndClassroom({
+    uid: "u1", today: TODAY, courses: [], deadlines, tasks, weaknessLogs: [],
+  })
+);
+
+const titles = (list: DeadlineRecord[]) => list.map((d) => d.title);
+
+const exam = (due: string, googleDue?: string): DeadlineRecord => ({
+  id: "d1", course_id: "c1", title: "Physics exam", type: "EXAM", due_date: due,
+  google_event_id: "e1", google_due_date: googleDue,
+  recommended_gem: "Science Mastery Tutor", created_at: "", updated_at: "",
+});
+
+beforeEach(() => {
+  mocks.words = [];
+  mocks.create.mockReset().mockImplementation(async (p) => ({
+    deadline: { id: p.googleEventId, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
+    tasks: p.existingTasks,
+  }));
+  mocks.save.mockReset().mockImplementation(async (p) => p.nextTasks);
+});
+
+describe("skip words", () => {
+  it("imports a 9am midterm even with 9a as a skip word", async () => {
+    mocks.words = ["9a"];
+    google([event("e1", "Midterm 9am", 4)]);
+    expect(titles((await run()).deadlines)).toEqual(["Midterm 9am"]);
+  });
+
+  it("keeps a test on the 16th, and coursework that has built-in words or old years", async () => {
+    mocks.words = ["6th"];
+    google([], [work("1", "Test on the 16th"), work("2", "Break-even analysis"),
+      work("3", "2015 Paris Agreement essay"), work("4", "Reading for the 6th")]);
+    expect(titles((await run()).deadlines)).toEqual(
+      ["Test on the 16th", "Break-even analysis", "2015 Paris Agreement essay"]);
+  });
+
+  it("matches whole words, with plurals for built-in words only", () => {
+    expect(shouldSkipName("Birthdays")).toBe(true);
+    expect(shouldSkipName("Holidays in Lebanon")).toBe(true);
+    expect(shouldSkipName("Cost breakdown quiz")).toBe(false);
+    expect(matchesIgnoreWord("Gymnastics", ["gym"])).toBe(false);
+    expect(matchesIgnoreWord("Gym, 5pm", ["gym"])).toBe(true);
+  });
+});
+
+describe("calendar events", () => {
+  it("lists a dentist visit for picking instead of importing it", async () => {
+    google([event("e1", "Dentist", 3)]);
+    const result = await run();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(result.picks.map((p) => p.title)).toEqual(["Dentist"]);
+  });
+});
+
+describe("repeating events", () => {
+  it("lists a weekly lab once instead of importing each slot", async () => {
+    google([1, 8].map((n) => ({ ...event(`lab_${n}`, "Chem Lab", n), recurringEventId: "lab" })));
+    const result = await run();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(result.picks.map((p) => p.title)).toEqual(["Chem Lab"]);
+  });
+});
+
+describe("moved dates", () => {
+  const plan = (deadline: DeadlineRecord) =>
+    buildScheduleForDeadlines([deadline], { today: TODAY }).tasks.map((t) => ({
+      ...t, created_at: "", updated_at: "",
+    }));
+
+  it("updates the deadline and rebuilds its tasks, past the 30 day window too", async () => {
+    const old = exam(inDays(10), inDays(10));
+    const tasks = plan(old);
+    google([event("e1", "Physics exam", 45)]);
+    const result = await run([old], tasks);
+
+    expect(result.updatedCount).toBe(1);
+    expect(result.deadlines).toHaveLength(1);
+    expect(result.deadlines[0].due_date).toBe(inDays(45));
+    expect(result.tasks.map((t) => t.scheduled_date)).not.toEqual(tasks.map((t) => t.scheduled_date));
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("updates a deadline imported before google_due_date existed", async () => {
+    google([event("e1", "Physics exam", 12)]);
+    expect((await run([exam(inDays(10))])).deadlines[0].due_date).toBe(inDays(12));
+  });
+
+  it("keeps a date you changed in Cadence while Google is unchanged", async () => {
+    google([event("e1", "Physics exam", 10)]);
+    const result = await run([exam(inDays(14), inDays(10))]);
+    expect(result.deadlines[0].due_date).toBe(inDays(14));
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+});

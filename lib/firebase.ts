@@ -9,7 +9,11 @@ import {
   type Auth,
   type UserCredential,
 } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import { getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -35,7 +39,18 @@ function getFirebaseApp(): FirebaseApp | null {
 
 const app = getFirebaseApp();
 const auth: Auth | null = app ? getAuth(app) : null;
-const db: Firestore | null = app ? getFirestore(app) : null;
+/** Keeps data on the device, so reads work offline and queued writes survive a reload. */
+function openDb(firebaseApp: FirebaseApp): Firestore {
+  if (typeof window === "undefined") return getFirestore(firebaseApp);
+  try {
+    return initializeFirestore(firebaseApp, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
+  } catch {
+    return getFirestore(firebaseApp); // already started (hot reload)
+  }
+}
+const db: Firestore | null = app ? openDb(app) : null;
 
 // Regular sign-in (unchanged).
 const googleProvider = new GoogleAuthProvider();

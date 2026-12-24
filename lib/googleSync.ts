@@ -1,16 +1,24 @@
 import { signInForGoogleSync } from "@/lib/firebase";
 import {
   createDeadlineWithSchedule,
+  fetchDashboardSnapshot,
+  scheduleTbdDeadline,
+  syncScheduleChanges,
   type CourseRecord,
   type DeadlineRecord,
   type StudyTaskRecord,
   type WeaknessLogRecord,
 } from "@/lib/firestore";
-import type { GemName } from "@/lib/gems";
-import { classifyTitle } from "@/lib/classify";
+import {
+  classifyTitle,
+  looksAcademic,
+  matchesIgnoreWord,
+  mentionsOldSchoolYear,
+  shouldSkipName,
+} from "@/lib/classify";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
-import { toCalendarDate, type StudyProfile } from "@/lib/scheduler";
+import { rescheduleDeadline, toCalendarDate, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences } from "@/lib/settings";
 import { fetchAnnouncements } from "@/features/vault/announcements";
 import { extractSchedule } from "@/features/vault/dates";
@@ -24,6 +32,10 @@ const CLASSROOM_API_BASE = "https://classroom.googleapis.com/v1";
 
 /** Undated Classroom items older than this are ignored so old coursework doesn't flood the queue. */
 const UNDATED_MAX_AGE_DAYS = 90;
+/** New calendar events are imported this far ahead. */
+const IMPORT_WINDOW_DAYS = 30;
+/** Events are read this far ahead, so one that was pushed back still updates its deadline. */
+const UPDATE_WINDOW_DAYS = 180;
 
 /** An error whose message is already written for the student, so the UI can show it as is. */
 export class GoogleSyncError extends Error {
@@ -50,42 +62,157 @@ export interface GoogleSyncResult {
   tasks: StudyTaskRecord[];
   importedCount: number;
   tbdImportedCount: number;
+  updatedCount: number;
+  /** Calendar events that don't look like schoolwork, for the person to pick from. */
+  picks: CalendarPick[];
   vaultNote?: string;
 }
 
-// ---------------------------------------------------------------- filtering
-
-const SKIP_KEYWORDS = [
-  "holiday",
-  "contacts",
-  "birthday",
-  "reminders",
-  "no school",
-  "break",
-  "office hours",
-  "zoom",
-  "advisory",
-  "slot booking",
-];
-
-// Specific to the original author's school calendars. Edit or remove these for your own.
-const PERSONAL_SKIP_KEYWORDS = ["9a", "6th", "idp"];
-
-/** True when the text names a school year that has already passed (e.g. "2025-2026" in late 2026). */
-function mentionsOldSchoolYear(lower: string, now: Date = new Date()): boolean {
-  const schoolYearStart = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
-  const years = (lower.match(/\b20\d{2}\b/g) ?? []).map(Number);
-  return years.some((year) => year < schoolYearStart);
+export interface CalendarPick {
+  eventId: string;
+  /** The repeating series, or the event itself. "Never show" ignores this. */
+  seriesId: string;
+  title: string;
+  dueDate: string;
+  calendarName: string;
 }
 
-function shouldSkipName(text: string, extraKeywords: string[] = []): boolean {
-  const lower = text.toLowerCase();
-  return (
-    SKIP_KEYWORDS.some((word) => lower.includes(word)) ||
-    PERSONAL_SKIP_KEYWORDS.some((word) => lower.includes(word)) ||
-    extraKeywords.some((word) => lower.includes(word)) ||
-    mentionsOldSchoolYear(lower)
+/** Something Google returned. An empty dueDate means Classroom gave no date. */
+interface Candidate {
+  eventId?: string;
+  seriesId?: string;
+  title: string;
+  dueDate: string;
+  courseName: string;
+  skipped: boolean;
+}
+
+type PlanState = Pick<GoogleSyncInput, "courses" | "deadlines" | "tasks">;
+type PlanContext = Pick<GoogleSyncInput, "uid" | "today" | "weaknessLogs" | "profile">;
+
+function findExisting(
+  deadlines: DeadlineRecord[],
+  item: { eventId?: string; title: string; dueDate: string }
+): DeadlineRecord | undefined {
+  const lower = item.title.toLowerCase();
+  return deadlines.find(
+    (d) =>
+      (item.eventId && d.google_event_id === item.eventId) ||
+      (d.title.toLowerCase() === lower &&
+        ((d.due_date || "") === item.dueDate || d.google_due_date === item.dueDate))
   );
+}
+
+/** Creates the class if needed, then the deadline and its study plan. */
+async function addDeadline(
+  context: PlanContext,
+  state: PlanState,
+  item: Omit<Candidate, "skipped">
+): Promise<void> {
+  const { type, recommendedGem } = classifyTitle(
+    item.title.toLowerCase(),
+    item.courseName.toLowerCase()
+  );
+  const cleanName = item.courseName.split(" - ")[0].trim() || "Google Classroom";
+  let course = state.courses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
+  const isNewCourse = !course;
+  if (!course) {
+    const stamp = new Date().toISOString();
+    course = {
+      id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      color: pickCourseColor(state.courses.length),
+      active_school_year: currentSchoolYear(),
+      recommended_gem: recommendedGem,
+      created_at: stamp,
+      updated_at: stamp,
+    };
+    state.courses = [...state.courses, course];
+  }
+
+  const created = await createDeadlineWithSchedule({
+    ...context,
+    course,
+    isNewCourse,
+    deadlineTitle: item.title,
+    deadlineType: type,
+    dueDate: item.dueDate,
+    isTbd: !item.dueDate,
+    googleEventId: item.eventId,
+    googleDueDate: item.dueDate || undefined,
+    recommendedGem,
+    existingDeadlines: state.deadlines,
+    existingTasks: state.tasks,
+  });
+  state.deadlines = [...state.deadlines, created.deadline];
+  state.tasks = created.tasks;
+}
+
+/** Applies Google's date to an imported deadline. Returns true when the date changed. */
+async function applyGoogleDate(
+  context: PlanContext,
+  state: PlanState,
+  existing: DeadlineRecord,
+  googleDate: string
+): Promise<boolean> {
+  // Google hasn't moved it, so a date you changed inside Cadence stays.
+  if (existing.google_due_date === googleDate) return false;
+
+  const updated: DeadlineRecord = {
+    ...existing,
+    due_date: googleDate,
+    google_due_date: googleDate,
+    is_tbd: false,
+    updated_at: new Date().toISOString(),
+  };
+  const deadlines = state.deadlines.map((d) => (d.id === existing.id ? updated : d));
+
+  if (!existing.due_date) {
+    const scheduled = await scheduleTbdDeadline({
+      ...context,
+      deadline: { ...existing, google_due_date: googleDate },
+      newDueDate: googleDate,
+      existingDeadlines: state.deadlines,
+      existingTasks: state.tasks,
+    });
+    state.tasks = scheduled.tasks;
+    state.deadlines = deadlines;
+    return true;
+  }
+
+  const moved = existing.due_date !== googleDate;
+  const nextTasks = moved
+    ? rescheduleDeadline(existing, updated, state.tasks, {
+        ...context,
+        deadlines: deadlines.filter((d) => !d.is_tbd && Boolean(d.due_date)),
+      }).tasks
+    : state.tasks;
+  state.tasks = await syncScheduleChanges({
+    uid: context.uid,
+    previousTaskIds: state.tasks.map((t) => t.id),
+    previousTasks: state.tasks,
+    nextTasks,
+    updatedDeadline: updated,
+  });
+  state.deadlines = deadlines;
+  return moved;
+}
+
+/** Adds the calendar events the person picked from the review list. */
+export async function importCalendarPicks(
+  input: PlanContext & PlanState,
+  picks: CalendarPick[]
+): Promise<PlanState> {
+  const { courses: _c, deadlines: _d, tasks: _t, ...context } = input;
+  void [_c, _d, _t];
+  // Saved data, not the screen, so a retry can't add the same item twice.
+  const { courses, deadlines, tasks } = await fetchDashboardSnapshot(context.uid);
+  const state: PlanState = { courses, deadlines, tasks };
+  for (const pick of picks) {
+    if (findExisting(state.deadlines, pick)) continue;
+    await addDeadline(context, state, { ...pick, courseName: pick.calendarName });
+  }
+  return state;
 }
 
 // -------------------------------------------------------------------- errors
@@ -141,21 +268,32 @@ async function googleGet(url: string, token: string): Promise<Response> {
 
 // ----------------------------------------------------------------- classroom
 
+/** Reads every page of a Classroom list. Returns null if the first page fails. */
+async function googleList<T>(url: string, key: string, token: string): Promise<T[] | null> {
+  const items: T[] = [];
+  let page = "";
+  for (let n = 0; n < 20; n += 1) {
+    const join = url.includes("?") ? "&" : "?";
+    const res = await googleGet(page ? `${url}${join}pageToken=${encodeURIComponent(page)}` : url, token);
+    if (!res.ok) return n === 0 ? null : items;
+    const data = (await res.json()) as Record<string, unknown>;
+    items.push(...((data[key] as T[] | undefined) ?? []));
+    page = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
+    if (!page) break;
+  }
+  return items;
+}
+
 /** IDs of coursework in this class that the student already turned in. */
 async function fetchTurnedInIds(classroomCourseId: string, token: string): Promise<Set<string>> {
   try {
-    const res = await googleGet(
-      `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(
-        classroomCourseId
-      )}/courseWork/-/studentSubmissions?userId=me`,
+    const list = await googleList<{ courseWorkId?: string; state?: string }>(
+      `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(classroomCourseId)}/courseWork/-/studentSubmissions?userId=me`,
+      "studentSubmissions",
       token
     );
-    if (!res.ok) return new Set();
-    const data = (await res.json()) as {
-      studentSubmissions?: Array<{ courseWorkId?: string; state?: string }>;
-    };
     return new Set(
-      (data.studentSubmissions ?? [])
+      (list ?? [])
         .filter((s) => s.state === "TURNED_IN" || s.state === "RETURNED")
         .map((s) => s.courseWorkId ?? "")
         .filter(Boolean)
@@ -168,13 +306,13 @@ async function fetchTurnedInIds(classroomCourseId: string, token: string): Promi
 // ---------------------------------------------------------------------- sync
 
 /**
- * Pulls upcoming Google Calendar events (next 30 days) and Google Classroom coursework,
- * creates deadlines (with a backward study plan when dated), and skips anything already imported.
+ * Pulls Google Calendar events and Classroom coursework, moves deadlines whose Google date
+ * changed, imports new schoolwork, and returns other calendar events for the person to pick.
  */
 export async function syncGoogleCalendarAndClassroom(
   input: GoogleSyncInput
 ): Promise<GoogleSyncResult> {
-  const { uid, loginHint, today, courses, deadlines, tasks, weaknessLogs, profile } = input;
+  const { uid, loginHint, today, weaknessLogs, profile } = input;
 
   // The sign-in window must open straight from the tap, so this is the first await.
   let token: string | null;
@@ -195,6 +333,8 @@ export async function syncGoogleCalendarAndClassroom(
       "Google didn't give Cadence access. Tap Sync again and allow calendar access."
     );
   }
+
+  const { courses, deadlines, tasks } = await fetchDashboardSnapshot(uid);
 
   // The person's own "skip these" words and the items they deleted before.
   let userKeywords: string[] = [];
@@ -217,129 +357,89 @@ export async function syncGoogleCalendarAndClassroom(
   const calendars = listData.items ?? [];
 
   const nowIso = new Date().toISOString();
-  const thirtyDaysLater = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const daysAhead = (days: number) => new Date(Date.now() + days * 86_400_000);
+  const importUntil = toCalendarDate(daysAhead(IMPORT_WINDOW_DAYS));
 
   const vaultDrafts: VaultDraft[] = [];
   let vaultNote = "";
-  let importedCount = 0;
-  let tbdImportedCount = 0;
-  const nextDeadlines = [...deadlines];
-  const nextCourses = [...courses];
-  let nextTasks = [...tasks];
-
-  const ensureCourse = (
-    rawCourseName: string,
-    recommendedGem: GemName
-  ): { course: CourseRecord; isNew: boolean } => {
-    const cleanName = rawCourseName.split(" - ")[0].trim() || "Google Classroom";
-    const found = nextCourses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
-    if (found) return { course: found, isNew: false };
-    const stamp = new Date().toISOString();
-    const createdCourse: CourseRecord = {
-      id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: cleanName,
-      color: pickCourseColor(nextCourses.length),
-      active_school_year: currentSchoolYear(),
-      recommended_gem: recommendedGem,
-      created_at: stamp,
-      updated_at: stamp,
-    };
-    nextCourses.push(createdCourse);
-    return { course: createdCourse, isNew: true };
-  };
+  const calendarItems: Candidate[] = [];
+  const courseworkItems: Candidate[] = [];
+  const skipContainer = (name: string) =>
+    shouldSkipName(name, userKeywords) || mentionsOldSchoolYear(name.toLowerCase());
 
   // 1. Dated events from every calendar
   for (const cal of calendars) {
     const calId = cal.id;
     const calSummary = (cal.summary ?? "").trim();
-    if (!calId || shouldSkipName(calSummary, userKeywords)) continue;
+    if (!calId || skipContainer(calSummary)) continue;
 
-    const eventsRes = await googleGet(
-      `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
-        calId
-      )}/events?timeMin=${encodeURIComponent(nowIso)}&timeMax=${encodeURIComponent(
-        thirtyDaysLater
-      )}&singleEvents=true&orderBy=startTime`,
-      token
-    );
-    if (!eventsRes.ok) continue;
-
-    const eventsData = (await eventsRes.json()) as {
-      items?: Array<{
-        id?: string;
-        summary?: string;
-        recurringEventId?: string;
-        start?: { dateTime?: string; date?: string };
-      }>;
-    };
-
-    for (const ev of eventsData.items ?? []) {
-      const summary = (ev.summary ?? "").trim();
-      if (!summary || shouldSkipName(summary, userKeywords)) continue;
-
-      const startStr = ev.start?.dateTime ?? ev.start?.date;
-      if (!startStr) continue;
-      const dueDate = toCalendarDate(new Date(startStr));
-      if (dueDate < today) continue;
-
-      const lower = summary.toLowerCase();
-      const eventId = ev.id;
-      if (
-        (ev.id && ignoredIds.has(ev.id)) ||
-        (ev.recurringEventId && ignoredIds.has(ev.recurringEventId))
-      ) {
-        continue;
-      }
-      const alreadyExists = nextDeadlines.some(
-        (d) =>
-          (eventId && d.google_event_id === eventId) ||
-          (d.title.toLowerCase() === lower && d.due_date === dueDate)
+    let pageToken = "";
+    do {
+      const eventsRes = await googleGet(
+        `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
+          calId
+        )}/events?timeMin=${encodeURIComponent(nowIso)}&timeMax=${encodeURIComponent(
+          daysAhead(UPDATE_WINDOW_DAYS).toISOString()
+        )}&singleEvents=true&orderBy=startTime&maxResults=2500${
+          pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""
+        }`,
+        token
       );
-      if (alreadyExists) continue;
+      if (!eventsRes.ok) break;
 
-      const { type, recommendedGem } = classifyTitle(lower, calSummary.toLowerCase());
-      const { course, isNew } = ensureCourse(calSummary, recommendedGem);
+      const eventsData = (await eventsRes.json()) as {
+        nextPageToken?: string;
+        items?: Array<{
+          id?: string;
+          summary?: string;
+          recurringEventId?: string;
+          start?: { dateTime?: string; date?: string };
+        }>;
+      };
+      pageToken = eventsData.nextPageToken ?? "";
 
-      const created = await createDeadlineWithSchedule({
-        uid,
-        course,
-        isNewCourse: isNew,
-        deadlineTitle: summary,
-        deadlineType: type,
-        dueDate,
-        isTbd: false,
-        googleEventId: eventId,
-        recommendedGem,
-        existingDeadlines: nextDeadlines,
-        existingTasks: nextTasks,
-        weaknessLogs,
-          today,
-          profile,
+      for (const ev of eventsData.items ?? []) {
+        const title = (ev.summary ?? "").trim();
+        const startStr = ev.start?.dateTime ?? ev.start?.date;
+        if (!title || !startStr) continue;
+        // All-day dates are already YYYY-MM-DD; converting them could shift the day.
+        const dueDate = ev.start?.date ?? toCalendarDate(new Date(startStr));
+        if (dueDate < today) continue;
+        if (
+          (ev.id && ignoredIds.has(ev.id)) ||
+          (ev.recurringEventId && ignoredIds.has(ev.recurringEventId))
+        ) {
+          continue;
+        }
+        calendarItems.push({
+          eventId: ev.id,
+          seriesId: ev.recurringEventId ?? ev.id,
+          title,
+          dueDate,
+          courseName: calSummary,
+          skipped: shouldSkipName(title, userKeywords),
         });
-
-      nextDeadlines.push(created.deadline);
-      nextTasks = created.tasks;
-      importedCount += 1;
-    }
+      }
+    } while (pageToken);
   }
 
   // 2. Google Classroom coursework (undated items go to the "No date yet" list)
-  const coursesRes = await googleGet(`${CLASSROOM_API_BASE}/courses?courseStates=ACTIVE`, token);
-  if (coursesRes.ok) {
-    const coursesData = (await coursesRes.json()) as {
-      courses?: Array<{ id?: string; name?: string }>;
-    };
-
-    for (const gc of coursesData.courses ?? []) {
+  const activeCourses = await googleList<{ id?: string; name?: string }>(
+    `${CLASSROOM_API_BASE}/courses?courseStates=ACTIVE`,
+    "courses",
+    token
+  );
+  if (activeCourses) {
+    for (const gc of activeCourses) {
       const gcId = gc.id;
       const gcName = (gc.name ?? "").trim();
-      if (!gcId || shouldSkipName(gcName, userKeywords)) continue;
+      if (!gcId || skipContainer(gcName)) continue;
 
       const posts = await fetchAnnouncements(gcId, token);
       if (posts.status === "scope_missing") vaultNote = " Announcements need permission: sync again and allow it.";
       if (posts.status === "error") vaultNote = " Some announcements couldn't load: sync again to retry.";
       const className = gcName.split(" - ")[0].trim().toLowerCase();
-      const classId = nextCourses.find((c) => c.name.toLowerCase() === className)?.id ?? null;
+      const classId = courses.find((c) => c.name.toLowerCase() === className)?.id ?? null;
       for (const post of posts.items) {
         const clean = stripVisuals([post.text], post.title);
         vaultDrafts.push({
@@ -350,31 +450,27 @@ export async function syncGoogleCalendarAndClassroom(
         });
       }
 
-      const cwRes = await googleGet(
+      const items = await googleList<{
+        id?: string;
+        title?: string;
+        creationTime?: string;
+        dueDate?: { year?: number; month?: number; day?: number };
+      }>(
         `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWork?courseWorkStates=PUBLISHED`,
+        "courseWork",
         token
       );
-      if (!cwRes.ok) continue;
-
-      const cwData = (await cwRes.json()) as {
-        courseWork?: Array<{
-          id?: string;
-          title?: string;
-          creationTime?: string;
-          dueDate?: { year?: number; month?: number; day?: number };
-        }>;
-      };
-      const items = cwData.courseWork ?? [];
+      if (!items) continue;
       if (items.length === 0) continue;
 
       const turnedIn = await fetchTurnedInIds(gcId, token);
 
       for (const cw of items) {
         const cwTitle = (cw.title ?? "").trim();
-        if (!cwTitle || shouldSkipName(cwTitle, userKeywords)) continue;
+        // Teachers' coursework is real work: only the person's own words skip it.
+        if (!cwTitle || matchesIgnoreWord(cwTitle, userKeywords)) continue;
         if (cw.id && turnedIn.has(cw.id)) continue; // already handed in
 
-        const lower = cwTitle.toLowerCase();
         const cwEventId = cw.id ? `gcw_${cw.id}` : undefined;
         if (cwEventId && ignoredIds.has(cwEventId)) continue;
         const hasDate = Boolean(cw.dueDate?.year && cw.dueDate?.month && cw.dueDate?.day);
@@ -384,49 +480,60 @@ export async function syncGoogleCalendarAndClassroom(
             ).padStart(2, "0")}`
           : "";
 
-        if (hasDate && dueDate < today) continue;
-
-        if (!hasDate && cw.creationTime) {
-          const ageDays = (Date.now() - new Date(cw.creationTime).getTime()) / 86_400_000;
-          if (ageDays > UNDATED_MAX_AGE_DAYS) continue;
-        }
-
-        const alreadyExists = nextDeadlines.some(
-          (d) =>
-            (cwEventId && d.google_event_id === cwEventId) ||
-            (d.title.toLowerCase() === lower && (d.due_date || "") === dueDate)
-        );
-        if (alreadyExists) continue;
-
-        const { type, recommendedGem } = classifyTitle(lower, gcName.toLowerCase());
-        const { course, isNew } = ensureCourse(gcName, recommendedGem);
-
-        const created = await createDeadlineWithSchedule({
-          uid,
-          course,
-          isNewCourse: isNew,
-          deadlineTitle: cwTitle,
-          deadlineType: type,
+        const ageDays = cw.creationTime
+          ? (Date.now() - new Date(cw.creationTime).getTime()) / 86_400_000
+          : 0;
+        courseworkItems.push({
+          eventId: cwEventId,
+          title: cwTitle,
           dueDate,
-          isTbd: !hasDate,
-          googleEventId: cwEventId,
-          recommendedGem,
-          existingDeadlines: nextDeadlines,
-          existingTasks: nextTasks,
-          weaknessLogs,
-          today,
-          profile,
+          courseName: gcName,
+          skipped: hasDate ? dueDate < today : ageDays > UNDATED_MAX_AGE_DAYS,
         });
-
-        nextDeadlines.push(created.deadline);
-        nextTasks = created.tasks;
-        if (hasDate) {
-          importedCount += 1;
-        } else {
-          tbdImportedCount += 1;
-        }
       }
     }
+  }
+
+  const context: PlanContext = { uid, today, weaknessLogs, profile };
+  const state: PlanState = { courses, deadlines, tasks };
+  let importedCount = 0;
+  let tbdImportedCount = 0;
+  let updatedCount = 0;
+
+  // Move dates first, so a second copy of the same item (Classroom also writes to Calendar)
+  // is recognized below instead of being imported again.
+  for (const item of [...calendarItems, ...courseworkItems]) {
+    const existing = state.deadlines.find(
+      (d) => item.eventId && d.google_event_id === item.eventId
+    );
+    if (!existing || !item.dueDate || item.dueDate < today) continue;
+    if (await applyGoogleDate(context, state, existing, item.dueDate)) updatedCount += 1;
+  }
+
+  const unsure: Candidate[] = [];
+  for (const item of calendarItems) {
+    if (item.skipped || item.dueDate > importUntil || findExisting(state.deadlines, item)) continue;
+    // Repeating events are usually timetable slots ("Chem Lab"), so the person decides.
+    if (item.seriesId !== item.eventId || !looksAcademic(item.title) || item.seriesId !== item.eventId) {
+      unsure.push(item);
+      continue;
+    }
+    await addDeadline(context, state, item);
+    importedCount += 1;
+  }
+  for (const item of courseworkItems) {
+    if (item.skipped || findExisting(state.deadlines, item)) continue;
+    await addDeadline(context, state, item);
+    if (item.dueDate) importedCount += 1;
+    else tbdImportedCount += 1;
+  }
+
+  // One row per repeating series, soonest first.
+  const picks = new Map<string, CalendarPick>();
+  for (const item of unsure.sort((a, b) => a.dueDate.localeCompare(b.dueDate))) {
+    const { eventId, seriesId, title, dueDate, courseName } = item;
+    if (!eventId || !seriesId || picks.has(seriesId) || findExisting(state.deadlines, item)) continue;
+    picks.set(seriesId, { eventId, seriesId, title, dueDate, calendarName: courseName });
   }
 
   if (vaultDrafts.length) {
@@ -437,11 +544,11 @@ export async function syncGoogleCalendarAndClassroom(
 
   return {
     vaultNote,
-    courses: nextCourses,
-    deadlines: nextDeadlines,
-    tasks: nextTasks,
+    ...state,
     importedCount,
     tbdImportedCount,
+    updatedCount,
+    picks: Array.from(picks.values()),
   };
 }
 
@@ -456,8 +563,13 @@ export function describeSyncResult(result: GoogleSyncResult): string {
   if (result.tbdImportedCount > 0) {
     parts.push(`${result.tbdImportedCount} without a date`);
   }
-  const summary = parts.length > 0
-    ? `Synced ${parts.join(" and ")}. Your plan is updated.`
-    : "Already up to date.";
+  const lines: string[] = [];
+  if (parts.length > 0) lines.push(`Synced ${parts.join(" and ")}.`);
+  if (result.updatedCount > 0) {
+    lines.push(`Moved ${result.updatedCount} date${result.updatedCount === 1 ? "" : "s"}.`);
+  }
+  if (lines.length > 0) lines.push("Your plan is updated.");
+  if (result.picks.length > 0) lines.push("Some calendar events need your pick below.");
+  const summary = lines.length > 0 ? lines.join(" ") : "Already up to date.";
   return summary + (result.vaultNote ?? "");
 }

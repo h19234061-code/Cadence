@@ -389,7 +389,7 @@ export default function SettingsPage() {
         <section className={sectionClass}>
           <h2 className="text-sm font-semibold text-white">What Sync skips</h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Sync skips any calendar or event whose name contains one of these words. Put one word
+            Sync skips any calendar or event whose name has one of these as a whole word. Put one word
             or phrase per line, like <span className="text-zinc-200">gym</span> or{" "}
             <span className="text-zinc-200">practice</span>.
           </p>

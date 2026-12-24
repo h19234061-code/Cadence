@@ -3,6 +3,7 @@ import { db } from "@/lib/firebase";
 import { friendlyError } from "@/lib/friendlyError";
 import { checkBacklog } from "./backlog";
 import { planSave } from "./dedup";
+import { nextDrillStreak } from "./spacing";
 import { MAX_TEXT_CHARS } from "./text";
 import { UNASSIGNED, type IndexEntry, type SaveCounts, type VaultDraft, type VaultFile } from "./types";
 
@@ -119,6 +120,15 @@ export function moveToClass(uid: string, fileId: string, classId: string): Promi
   });
 }
 
+export function deleteFile(uid: string, file: VaultFile): Promise<Result<void>> {
+  return attempt(async (f) => {
+    const batch = writeBatch(f);
+    batch.delete(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }));
+    batch.delete(doc(indexCol(f, uid), file.id));
+    await batch.commit();
+  });
+}
+
 export function fetchClassFiles(uid: string, classId: string): Promise<Result<VaultFile[]>> {
   return attempt(async (f) => {
     const topics = await getDocs(collection(f, "users", uid, "classes", classId, "topics"));
@@ -136,6 +146,7 @@ export function recordDrill(uid: string, files: VaultFile[], confidenceScore: nu
       batch.update(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }), {
         confidenceScore,
         lastDrilledAt,
+        drillStreak: nextDrillStreak(file, !flagged),
         decayState: flagged ? "overdue" : "fresh",
         unassistedCheckRequired: flagged,
       });
