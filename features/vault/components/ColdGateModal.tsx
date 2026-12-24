@@ -25,7 +25,10 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const revealed = submitted || left === 0;
-  const source = retrieveMaterials(files, intent, { classId, topicSlug, submitted: revealed });
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const available = [...new Set(files.filter((f) => f.classId === classId).map((f) => f.topicSlug))];
+  const included = files.filter((f) => !skipped.includes(f.topicSlug));
+  const source = retrieveMaterials(included, intent, { classId, topicSlug, submitted: revealed });
   const topics = [...new Set(source.files.map((f) => f.topicSlug))];
   // Each topic gets an equal share, so the server's size limit can't drop one.
   const material = topics
@@ -87,6 +90,17 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
         </div>
         {source.notice && <p className="text-xs text-zinc-400">{source.notice}</p>}
         <RetryToast failure={failure} />
+        {mixed && !questions.length && (
+          <fieldset className="space-y-1 text-sm">
+            <legend className="text-zinc-400">Topics to include (at least 2)</legend>
+            {available.map((t) => (
+              <label key={t} className="flex items-center gap-2">
+                <input type="checkbox" checked={!skipped.includes(t)} onChange={(e) => setSkipped(e.target.checked ? skipped.filter((s) => s !== t) : [...skipped, t])} />
+                {t}
+              </label>
+            ))}
+          </fieldset>
+        )}
         {!questions.length ? (
           <button type="button" disabled={busy || !source.files.length || (mixed && topics.length < 2)} onClick={() => void start()} className={pill(true)}>
             {busy ? "Writing questions…" : "Start 10-minute drill"}

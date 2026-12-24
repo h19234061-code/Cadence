@@ -127,7 +127,7 @@ export function VaultTab() {
         </div>
       )}
       <PriorityQueue uid={uid} files={files} courses={courses} onDrill={setDrill} />
-      <QuickPaste courses={courses} onSave={save} />
+      <QuickPaste topics={files.map((f) => ({ classId: f.classId, slug: f.topicSlug }))} courses={courses} onSave={save} />
       {notice && <p role="status" className="text-sm text-zinc-400">{notice}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => setRole(null)} className={pill(!role)}>All</button>
