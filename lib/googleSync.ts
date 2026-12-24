@@ -12,6 +12,12 @@ import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
 import { toCalendarDate, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences } from "@/lib/settings";
+import { fetchAnnouncements } from "@/features/vault/announcements";
+import { extractSchedule } from "@/features/vault/dates";
+import { saveVaultItems } from "@/features/vault/repository";
+import { suggestMaterialRole } from "@/features/vault/roles";
+import { stripVisuals } from "@/features/vault/text";
+import type { VaultDraft } from "@/features/vault/types";
 
 const CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3";
 const CLASSROOM_API_BASE = "https://classroom.googleapis.com/v1";
@@ -44,6 +50,7 @@ export interface GoogleSyncResult {
   tasks: StudyTaskRecord[];
   importedCount: number;
   tbdImportedCount: number;
+  vaultNote?: string;
 }
 
 // ---------------------------------------------------------------- filtering
@@ -212,6 +219,8 @@ export async function syncGoogleCalendarAndClassroom(
   const nowIso = new Date().toISOString();
   const thirtyDaysLater = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
+  const vaultDrafts: VaultDraft[] = [];
+  let vaultNote = "";
   let importedCount = 0;
   let tbdImportedCount = 0;
   const nextDeadlines = [...deadlines];
@@ -326,6 +335,21 @@ export async function syncGoogleCalendarAndClassroom(
       const gcName = (gc.name ?? "").trim();
       if (!gcId || shouldSkipName(gcName, userKeywords)) continue;
 
+      const posts = await fetchAnnouncements(gcId, token);
+      if (posts.status === "scope_missing") vaultNote = " Announcements need permission: sync again and allow it.";
+      if (posts.status === "error") vaultNote = " Some announcements couldn't load: sync again to retry.";
+      const className = gcName.split(" - ")[0].trim().toLowerCase();
+      const classId = nextCourses.find((c) => c.name.toLowerCase() === className)?.id ?? null;
+      for (const post of posts.items) {
+        const clean = stripVisuals([post.text], post.title);
+        vaultDrafts.push({
+          title: post.title, text: clean.text, classId, topic: "announcements",
+          sourceType: "announcement", materialRole: suggestMaterialRole(post.title),
+          visualRefs: clean.visualRefs, schedule: extractSchedule(post.text), scope: "",
+          externalSourceId: `classroom-announcement:${gcId}:${post.id}`,
+        });
+      }
+
       const cwRes = await googleGet(
         `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWork?courseWorkStates=PUBLISHED`,
         token
@@ -405,7 +429,14 @@ export async function syncGoogleCalendarAndClassroom(
     }
   }
 
+  if (vaultDrafts.length) {
+    const saved = await saveVaultItems(uid, vaultDrafts);
+    if (!saved.ok) vaultNote = " Announcements weren't saved to the vault: sync again to retry.";
+    else if (saved.value.blockedByBacklog) vaultNote = " No Class is full: triage it in the Vault, then sync again.";
+  }
+
   return {
+    vaultNote,
     courses: nextCourses,
     deadlines: nextDeadlines,
     tasks: nextTasks,
@@ -425,7 +456,8 @@ export function describeSyncResult(result: GoogleSyncResult): string {
   if (result.tbdImportedCount > 0) {
     parts.push(`${result.tbdImportedCount} without a date`);
   }
-  return parts.length > 0
+  const summary = parts.length > 0
     ? `Synced ${parts.join(" and ")}. Your plan is updated.`
     : "Already up to date.";
+  return summary + (result.vaultNote ?? "");
 }
