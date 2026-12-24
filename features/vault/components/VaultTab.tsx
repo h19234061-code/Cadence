@@ -8,6 +8,7 @@ import { SOFT_CAP } from "../backlog";
 import { fetchClassFiles, moveToClass, saveVaultItems } from "../repository";
 import { UNASSIGNED, type MaterialRole, type VaultDraft, type VaultFile } from "../types";
 import { ColdGateModal } from "./ColdGateModal";
+import { PriorityQueue } from "./PriorityQueue";
 import { FIELD, pill, QuickPaste, ROLES } from "./QuickPaste";
 import { RetryToast, type Failure } from "./RetryToast";
 
@@ -88,6 +89,7 @@ export function VaultTab() {
           <button type="button" onClick={() => setTriage(!triage)} className="rounded border border-amber-700 px-2 py-1">{triage ? "Show all" : "Triage Now"}</button>
         </div>
       )}
+      <PriorityQueue uid={uid} files={files} courses={courses} onDrill={setDrill} />
       <QuickPaste courses={courses} onSave={save} />
       {notice && <p role="status" className="text-sm text-zinc-400">{notice}</p>}
       <div className="flex flex-wrap gap-2">
