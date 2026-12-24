@@ -44,6 +44,8 @@ export interface VaultFile extends Omit<VaultDraft, "classId" | "topic"> {
   difficultyTier: DifficultyTier;
   createdAt: string;
   updatedAt: string;
+  confidenceScore?: number; // 0 to 1, from the last Cold Gate
+  lastDrilledAt?: string;
 }
 
 /** users/{uid}/vaultIndex/{fileId}: finds a file again after it has been moved. */

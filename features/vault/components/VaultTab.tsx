@@ -7,6 +7,7 @@ import { friendlyError } from "@/lib/friendlyError";
 import { SOFT_CAP } from "../backlog";
 import { fetchClassFiles, moveToClass, saveVaultItems } from "../repository";
 import { UNASSIGNED, type MaterialRole, type VaultDraft, type VaultFile } from "../types";
+import { ColdGateModal } from "./ColdGateModal";
 import { FIELD, pill, QuickPaste, ROLES } from "./QuickPaste";
 import { RetryToast, type Failure } from "./RetryToast";
 
@@ -21,6 +22,7 @@ export function VaultTab() {
   const [triage, setTriage] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notice, setNotice] = useState("");
+  const [drill, setDrill] = useState<{ classId: string; topicSlug: string } | null>(null);
 
   const load = useCallback(async function reload(): Promise<void> {
     if (!uid) return;
@@ -79,6 +81,7 @@ export function VaultTab() {
         Vault {waiting.length > 0 && <span className="text-sm font-normal text-zinc-400">{waiting.length} in No Class</span>}
       </h1>
       <RetryToast failure={failure} />
+      {drill && <ColdGateModal uid={uid} files={files} {...drill} onClose={() => { setDrill(null); void load(); }} />}
       {waiting.length >= SOFT_CAP && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-800 bg-amber-950/30 px-3 py-2 text-sm text-amber-300">
           <span>{waiting.length} items have no class.</span>
@@ -99,7 +102,10 @@ export function VaultTab() {
           <h2 className="text-sm font-semibold">{group.name}</h2>
           {[...new Set(group.files.map((f) => f.topicSlug))].sort().map((topic) => (
             <div key={topic} className="mt-3">
-              <h3 className="text-xs text-zinc-500">{topic}</h3>
+              <h3 className="flex items-center gap-2 text-xs text-zinc-500">
+                {topic}
+                <button type="button" onClick={() => setDrill({ classId: group.id, topicSlug: topic })} className={pill(false)}>Drill</button>
+              </h3>
               {group.files.filter((f) => f.topicSlug === topic).map((file) => (
                 <div key={file.id} className="mt-1 flex items-center justify-between gap-3 text-sm">
                   <span className="truncate">{file.title}</span>

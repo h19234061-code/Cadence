@@ -125,3 +125,19 @@ export function fetchClassFiles(uid: string, classId: string): Promise<Result<Va
     return snaps.flatMap((s) => s.docs.map((d) => d.data() as VaultFile));
   });
 }
+
+/** Stores a Cold Gate result on the files that were drilled. */
+export function recordDrill(uid: string, files: VaultFile[], confidenceScore: number): Promise<Result<void>> {
+  return attempt(async (f) => {
+    const batch = writeBatch(f);
+    const lastDrilledAt = new Date().toISOString();
+    for (const file of files) {
+      batch.update(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }), {
+        confidenceScore,
+        lastDrilledAt,
+        decayState: confidenceScore < 0.6 ? "overdue" : "fresh",
+      });
+    }
+    await batch.commit();
+  });
+}
