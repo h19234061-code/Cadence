@@ -421,6 +421,7 @@ export default function DeadlinesPage() {
           courseMap={courseMap}
           tasks={activeTasks}
           today={today}
+          profileId={profileId}
           postponingId={postponingId}
           deletingId={deletingId}
           onPostponeDeadline={handlePostponeDeadline}
