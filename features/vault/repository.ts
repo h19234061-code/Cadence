@@ -127,7 +127,7 @@ export function fetchClassFiles(uid: string, classId: string): Promise<Result<Va
 }
 
 /** Stores a Cold Gate result on the files that were drilled. */
-export function recordDrill(uid: string, files: VaultFile[], confidenceScore: number): Promise<Result<void>> {
+export function recordDrill(uid: string, files: VaultFile[], confidenceScore: number, flagged: boolean): Promise<Result<void>> {
   return attempt(async (f) => {
     const batch = writeBatch(f);
     const lastDrilledAt = new Date().toISOString();
@@ -135,7 +135,8 @@ export function recordDrill(uid: string, files: VaultFile[], confidenceScore: nu
       batch.update(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }), {
         confidenceScore,
         lastDrilledAt,
-        decayState: confidenceScore < 0.6 ? "overdue" : "fresh",
+        decayState: flagged ? "overdue" : "fresh",
+        unassistedCheckRequired: flagged,
       });
     }
     await batch.commit();

@@ -46,6 +46,7 @@ export interface VaultFile extends Omit<VaultDraft, "classId" | "topic"> {
   updatedAt: string;
   confidenceScore?: number; // 0 to 1, from the last Cold Gate
   lastDrilledAt?: string;
+  unassistedCheckRequired?: boolean;
 }
 
 /** users/{uid}/vaultIndex/{fileId}: finds a file again after it has been moved. */

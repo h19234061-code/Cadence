@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useGeminiKey } from "@/lib/geminiKey";
 import { recordDrill } from "../repository";
 import { retrieveMaterials } from "../retrieval";
@@ -8,14 +8,15 @@ import type { VaultFile } from "../types";
 import { FIELD, pill } from "./QuickPaste";
 import { RetryToast, type Failure } from "./RetryToast";
 
-interface Question { question: string; answer: string }
+interface Question { question: string; answer: string; topic?: string }
 const SECONDS = 600;
 
-interface Props { uid: string; files: VaultFile[]; classId: string; topicSlug: string; onClose: () => void }
+interface Props { uid: string; files: VaultFile[]; classId: string; topicSlug?: string; onClose: () => void }
 
 export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props) {
   const key = useGeminiKey();
-  const source = retrieveMaterials(files, "revision", { classId, topicSlug });
+  const mixed = topicSlug === undefined;
+  const intent = mixed ? "practice_test" : "revision";
   const [questions, setQuestions] = useState<Question[]>([]);
   const [marks, setMarks] = useState<Record<number, boolean>>({});
   const [left, setLeft] = useState(SECONDS);
@@ -24,6 +25,16 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const revealed = submitted || left === 0;
+  const source = retrieveMaterials(files, intent, { classId, topicSlug, submitted: revealed });
+  const topics = [...new Set(source.files.map((f) => f.topicSlug))];
+  // Each topic gets an equal share, so the server's size limit can't drop one.
+  const material = topics
+    .map((t) => `## ${t}\n${source.files.filter((f) => f.topicSlug === t).map((f) => f.text).join("\n").slice(0, Math.floor(19000 / topics.length))}`)
+    .join("\n\n");
+  const scoreFor = (topic: string) => {
+    const asked = questions.flatMap((q, i) => (q.topic === topic ? [marks[i] === true] : []));
+    return asked.length ? asked.filter(Boolean).length / asked.length : null;
+  };
 
   useEffect(() => {
     if (!questions.length || revealed) return;
@@ -31,30 +42,37 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
     return () => clearInterval(timer);
   }, [questions.length, revealed]);
 
-  const start = useCallback(async function run(): Promise<void> {
+  const start = async (): Promise<void> => {
     setBusy(true);
     setFailure(null);
     try {
       const res = await fetch("/api/vault/drill", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-gemini-key": key ?? "" },
-        body: JSON.stringify({ material: source.files.map((f) => f.text).join("\n\n") }),
+        body: JSON.stringify({ material, mixed }),
         signal: AbortSignal.timeout(60_000),
       });
       const data = (await res.json()) as { questions?: Question[]; error?: string };
       if (!res.ok || !data.questions?.length) throw new Error(data.error ?? "No questions came back.");
+      if (mixed && data.questions.some((q) => !topics.includes(q.topic ?? ""))) throw new Error("The questions came back without topics.");
       setQuestions(data.questions);
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Request failed.";
-      setFailure({ action: "Starting the drill", reason, retry: () => void run() });
+      setFailure({ action: "Starting the drill", reason, retry: () => void start() });
     }
     setBusy(false);
-  }, [key, source.files]);
+  };
 
   const finish = async (): Promise<void> => {
     setBusy(true);
-    const score = Object.values(marks).filter(Boolean).length / questions.length;
-    const result = await recordDrill(uid, source.files, score);
+    const overall = Object.values(marks).filter(Boolean).length / questions.length;
+    let result = await recordDrill(uid, mixed ? [] : source.files, overall, overall < 0.6);
+    for (const topic of mixed ? topics : []) {
+      const score = scoreFor(topic);
+      if (score === null || !result.ok) continue;
+      const inTopic = files.filter((f) => f.classId === classId && f.topicSlug === topic);
+      result = await recordDrill(uid, inTopic, score, score < 1);
+    }
     setBusy(false);
     if (result.ok) return onClose();
     setFailure({ action: "Saving your score", reason: result.error.message, retry: () => void finish() });
@@ -64,13 +82,13 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
     <div role="dialog" aria-modal="true" aria-label="Cold Gate" className="fixed inset-0 z-50 overflow-y-auto bg-[#09090B] p-4">
       <div className="mx-auto max-w-2xl space-y-3">
         <div className="flex justify-between">
-          <h2 className="font-semibold">Cold Gate: {topicSlug}</h2>
+          <h2 className="font-semibold">{mixed ? "Practice test" : `Cold Gate: ${topicSlug}`}</h2>
           <button type="button" onClick={onClose} className={pill(false)}>Close</button>
         </div>
         {source.notice && <p className="text-xs text-zinc-400">{source.notice}</p>}
         <RetryToast failure={failure} />
         {!questions.length ? (
-          <button type="button" disabled={busy || !source.files.length} onClick={() => void start()} className={pill(true)}>
+          <button type="button" disabled={busy || !source.files.length || (mixed && topics.length < 2)} onClick={() => void start()} className={pill(true)}>
             {busy ? "Writing questions…" : "Start 10-minute drill"}
           </button>
         ) : (
@@ -82,12 +100,23 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
                 <textarea aria-label={`Answer ${i + 1}`} readOnly={revealed} rows={3} className={`${FIELD} mt-2`} />
                 {revealed && (
                   <div className="mt-2 space-y-2">
+                    {mixed && <p className="text-xs text-zinc-500">Topic: {q.topic}</p>}
                     <p className="text-zinc-400">{q.answer}</p>
                     <button type="button" onClick={() => setMarks({ ...marks, [i]: true })} className={pill(marks[i] === true)}>Got it</button>{" "}
                     <button type="button" onClick={() => setMarks({ ...marks, [i]: false })} className={pill(marks[i] === false)}>Missed</button>
                   </div>
                 )}
               </div>
+            ))}
+            {revealed && mixed && Object.keys(marks).length === questions.length && topics.map((t) => {
+              const score = scoreFor(t);
+              return score === null ? null : <p key={t} className="text-sm">{t}: {Math.round(score * 100)}%</p>;
+            })}
+            {revealed && source.rubrics.map((r) => (
+              <details key={r.id} className="text-sm">
+                <summary>Rubric: {r.title}</summary>
+                <p className="whitespace-pre-wrap text-zinc-400">{r.text}</p>
+              </details>
             ))}
             {!revealed ? (
               <button type="button" onClick={() => setSubmitted(true)} className={pill(true)}>Show answers</button>

@@ -22,7 +22,7 @@ export function VaultTab() {
   const [triage, setTriage] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notice, setNotice] = useState("");
-  const [drill, setDrill] = useState<{ classId: string; topicSlug: string } | null>(null);
+  const [drill, setDrill] = useState<{ classId: string; topicSlug?: string } | null>(null);
 
   const load = useCallback(async function reload(): Promise<void> {
     if (!uid) return;
@@ -99,7 +99,12 @@ export function VaultTab() {
       {!groups.length && <p className="text-sm text-zinc-400">Nothing here. Paste material above to add it.</p>}
       {groups.map((group) => (
         <section key={group.id} className="rounded-xl border border-[#27272A] bg-[#111114] p-4">
-          <h2 className="text-sm font-semibold">{group.name}</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            {group.name}
+            {group.id !== UNASSIGNED && new Set(files.filter((f) => f.classId === group.id).map((f) => f.topicSlug)).size > 1 && (
+              <button type="button" onClick={() => setDrill({ classId: group.id })} className={pill(false)}>Practice test</button>
+            )}
+          </h2>
           {[...new Set(group.files.map((f) => f.topicSlug))].sort().map((topic) => (
             <div key={topic} className="mt-3">
               <h3 className="flex items-center gap-2 text-xs text-zinc-500">
