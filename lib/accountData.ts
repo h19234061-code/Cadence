@@ -10,6 +10,8 @@ const USER_COLLECTIONS = [
   "chat_sessions",
   "settings",
   "materials",
+  "classes",
+  "vaultIndex",
 ];
 
 const DELETE_CHUNK = 450;
@@ -43,6 +45,17 @@ export async function deleteAllUserData(uid: string): Promise<number> {
       for (const material of snap.docs) {
         const chunks = await getDocs(collection(material.ref, "chunks"));
         await deleteRefs(chunks.docs.map((d) => d.ref));
+      }
+    }
+
+    if (name === "classes") {
+      for (const classDoc of snap.docs) {
+        const topics = await getDocs(collection(classDoc.ref, "topics"));
+        for (const topic of topics.docs) {
+          const files = await getDocs(collection(topic.ref, "files"));
+          await deleteRefs(files.docs.map((d) => d.ref));
+        }
+        await deleteRefs(topics.docs.map((d) => d.ref));
       }
     }
 
