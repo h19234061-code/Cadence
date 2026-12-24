@@ -1,5 +1,0 @@
-# This directory is a Syncthing folder marker.
-# Do not delete.
-
-folderID: qp3zw-wmrag
-created: 2026-12-20T17:17:56+02:00
