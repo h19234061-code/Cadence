@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -21,6 +21,7 @@ import {
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
 import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
+import { autoSync } from "@/lib/googleConnection";
 import { markSynced, useLastSynced } from "@/lib/syncState";
 import { tutorHrefForTask } from "@/lib/taskLinks";
 import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
@@ -557,7 +558,7 @@ export default function DailyDashboardPage() {
     }
   };
 
-  const handleSyncGoogle = async () => {
+  const handleSyncGoogle = async (saved?: unknown) => {
     if (!user) return;
     setSyncing(true);
     setErrorBanner(null);
@@ -572,6 +573,7 @@ export default function DailyDashboardPage() {
         tasks,
         weaknessLogs,
         profile,
+        accessToken: typeof saved === "string" ? saved : undefined,
       });
       setCourses(result.courses);
       setDeadlines(
@@ -593,6 +595,14 @@ export default function DailyDashboardPage() {
       setSyncing(false);
     }
   };
+
+  const syncOnOpen = useEffectEvent(() => {
+    if (!user) return;
+    autoSync(user, handleSyncGoogle).catch((err: Error) => setErrorBanner(err.message));
+  });
+  useEffect(() => {
+    if (user && !loadingData) syncOnOpen();
+  }, [user, loadingData]);
 
   const handleSeedSample = async () => {
     if (!user) return;

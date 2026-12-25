@@ -67,6 +67,8 @@ syncProvider.addScope("https://www.googleapis.com/auth/classroom.courses.readonl
 syncProvider.addScope("https://www.googleapis.com/auth/classroom.coursework.me.readonly");
 syncProvider.addScope("https://www.googleapis.com/auth/classroom.announcements.readonly");
 syncProvider.addScope("https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly");
+// Opens the files teachers attach, to match them to study guides.
+syncProvider.addScope("https://www.googleapis.com/auth/drive.readonly");
 
 type TokenResponseCarrier = { _tokenResponse?: { oauthAccessToken?: string } };
 
@@ -138,3 +140,6 @@ export async function signOutUser(): Promise<void> {
 }
 
 export { app, auth, db, googleProvider };
+
+/** The permissions Sync asks for, shared with the automatic-sync connection. */
+export const syncScopes = (): string[] => syncProvider.getScopes();

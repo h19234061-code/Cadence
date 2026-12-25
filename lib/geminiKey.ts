@@ -24,6 +24,11 @@ function subscribe(onChange: () => void) {
   };
 }
 
+/** For code that runs outside a component, such as sync. */
+export function readGeminiKey(): string {
+  return typeof window === "undefined" ? "" : readKey();
+}
+
 export function saveGeminiKey(key: string) {
   try {
     window.localStorage.setItem(STORAGE_KEY, key.trim());

@@ -23,6 +23,7 @@ import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
 import { rescheduleDeadline, toCalendarDate, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences, saveClassroomClasses } from "@/lib/settings";
+import { driveFilesOf, matchStudyGuides } from "@/lib/studyGuideMatch";
 import { fetchAnnouncements } from "@/features/vault/announcements";
 import { extractSchedule } from "@/features/vault/dates";
 import { saveVaultItems } from "@/features/vault/repository";
@@ -57,6 +58,8 @@ export interface GoogleSyncInput {
   tasks: StudyTaskRecord[];
   weaknessLogs: WeaknessLogRecord[];
   profile?: StudyProfile;
+  /** From the server connection. Without it, Sync opens the Google window. */
+  accessToken?: string;
 }
 
 export interface GoogleSyncResult {
@@ -407,8 +410,8 @@ export async function syncGoogleCalendarAndClassroom(
   const { uid, loginHint, today, weaknessLogs, profile } = input;
 
   // The sign-in window must open straight from the tap, so this is the first await.
-  let token: string | null;
-  try {
+  let token: string | null = input.accessToken ?? null;
+  if (!token) try {
     const auth = await signInForGoogleSync(loginHint ?? undefined);
     if (auth.userCredential.user.uid !== uid) {
       throw new GoogleSyncError(
@@ -696,8 +699,25 @@ export async function syncGoogleCalendarAndClassroom(
     else if (saved.value.addedCount > 0) vaultNote += ` ${saved.value.addedCount} added to the Vault.`;
   }
 
+  let guideNote = "";
+  try {
+    guideNote = await matchStudyGuides({
+      uid,
+      token,
+      today,
+      courses: state.courses,
+      deadlines: state.deadlines,
+      classFiles: loaded.map(({ gcName, materials }) => ({
+        courseName: gcName,
+        files: driveFilesOf(materials.items),
+      })),
+    });
+  } catch {
+    guideNote = " Study guides couldn't be matched: sync again to retry.";
+  }
+
   return {
-    vaultNote: vaultNote + materialNote,
+    vaultNote: vaultNote + materialNote + guideNote,
     failedSources: Array.from(failed),
     ...state,
     importedCount,

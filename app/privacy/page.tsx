@@ -7,7 +7,7 @@ export const metadata = {
 const sections = [
   {
     title: "What Cadence reads from Google",
-    body: "When you tap Sync, Cadence reads your upcoming Google Calendar events (up to about six months ahead), plus your Google Classroom classes, assignments, class materials and announcements (class materials and exam-related announcements are saved to your Vault). It can only read them. It never changes, creates, or deletes anything in your Google account, and it only looks when you tap Sync.",
+    body: "When you tap Sync (or when you open Cadence, if you turn on automatic sync in Settings, which stores an encrypted long-term Google token on the server until you disconnect), Cadence reads your upcoming Google Calendar events (up to about six months ahead), plus your Google Classroom classes, assignments, class materials and announcements (class materials and exam-related announcements are saved to your Vault). Cadence also asks for read access to Google Drive. It uses it to open files attached to your class materials and match them to your study guides: their text is sent to Gemini with your key, and matched text is saved to your account. It can only read them. It never changes, creates, or deletes anything in your Google account.",
   },
   {
     title: "What Cadence stores",

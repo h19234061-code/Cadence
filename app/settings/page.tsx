@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
+import { GoogleConnection } from "@/components/GoogleConnection";
+import { disconnectGoogle } from "@/lib/googleConnection";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { deleteAllUserData } from "@/lib/accountData";
 import { deleteCurrentAuthUser, reauthenticateForDeletion } from "@/lib/firebase";
@@ -269,6 +271,7 @@ export default function SettingsPage() {
     }
 
     try {
+      await disconnectGoogle(user);
       await deleteAllUserData(user.uid);
     } catch (err) {
       setError(friendlyError(err, "Couldn't delete everything. Please try again."));
@@ -333,6 +336,8 @@ export default function SettingsPage() {
           </button>
         </section>
       ) : null}
+
+      {user && <GoogleConnection user={user} className={sectionClass} />}
 
       <section id="gemini" className={sectionClass}>
         <h2 className="text-sm font-semibold text-white">Gemini key</h2>
