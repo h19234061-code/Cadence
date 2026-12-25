@@ -446,6 +446,16 @@ export async function scheduleTbdDeadline(params: {
 /**
  * Deletes a deadline and all of its associated study tasks from Cloud Firestore.
  */
+/** Saves a class that has Vault material but no deadline yet. */
+export async function saveCourse(uid: string, course: CourseRecord): Promise<void> {
+  const batch = createChunkedBatch(requireDb());
+  batch.set(
+    doc(requireDb(), "users", uid, "courses", course.id),
+    stripUndefined(course as unknown as Record<string, unknown>)
+  );
+  await batch.commit();
+}
+
 export async function deleteDeadlineAndTasks(params: {
   uid: string;
   deadlineId: string;

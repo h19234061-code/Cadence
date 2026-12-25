@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   words: [] as string[],
   offClasses: [] as string[],
+  vault: vi.fn(),
   snap: { courses: [] as unknown[], deadlines: [] as unknown[], tasks: [] as unknown[] },
 }));
 
@@ -19,6 +20,7 @@ vi.mock("@/lib/firestore", () => ({
   createDeadlineWithSchedule: mocks.create,
   syncScheduleChanges: mocks.save,
   scheduleTbdDeadline: vi.fn(),
+  saveCourse: async () => {},
   fetchDashboardSnapshot: async () => mocks.snap,
 }));
 vi.mock("@/lib/settings", () => ({
@@ -31,7 +33,7 @@ vi.mock("@/lib/settings", () => ({
 vi.mock("@/features/vault/announcements", () => ({
   fetchAnnouncements: async () => ({ status: "ok", items: [] }),
 }));
-vi.mock("@/features/vault/repository", () => ({ saveVaultItems: vi.fn() }));
+vi.mock("@/features/vault/repository", () => ({ saveVaultItems: mocks.vault }));
 
 const TODAY = new Date().toLocaleDateString("en-CA");
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString("en-CA");
@@ -79,6 +81,7 @@ const exam = (due: string, googleDue?: string): DeadlineRecord => ({
 beforeEach(() => {
   mocks.words = [];
   mocks.offClasses = [];
+  mocks.vault.mockReset().mockResolvedValue({ ok: true, value: { addedCount: 0 } });
   mocks.create.mockReset().mockImplementation(async (p) => ({
     deadline: { id: p.googleEventId, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
     tasks: p.existingTasks,
@@ -193,5 +196,21 @@ describe("switched-off classes", () => {
     ]);
     await run();
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("study guides and the Vault", () => {
+  it("queues only the study guide and files every material under its class", async () => {
+    const now = new Date().toISOString();
+    google([], [], [
+      { id: "1", title: "Unit 3 worksheet", creationTime: now },
+      { id: "2", title: "Lecture notes", creationTime: now },
+      { id: "3", title: "Midterm review sheet", creationTime: now },
+    ]);
+    const result = await run();
+    expect(titles(result.deadlines)).toEqual(["Midterm review sheet"]);
+    const drafts = mocks.vault.mock.calls[0][1] as Array<{ title: string; classId: string }>;
+    expect(drafts).toHaveLength(3);
+    expect(drafts.every((d) => d.classId === result.courses[0].id)).toBe(true);
   });
 });

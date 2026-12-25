@@ -9,7 +9,8 @@ import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { deleteAllUserData } from "@/lib/accountData";
 import { deleteCurrentAuthUser, reauthenticateForDeletion } from "@/lib/firebase";
 import { friendlyError } from "@/lib/friendlyError";
-import { fetchDashboardSnapshot, syncScheduleChanges } from "@/lib/firestore";
+import { isStudyGuide } from "@/lib/classify";
+import { deleteDeadlineAndTasks, fetchDashboardSnapshot, syncScheduleChanges } from "@/lib/firestore";
 import {
   DEFAULT_STUDY_PROFILE_ID,
   STUDY_PROFILES,
@@ -83,6 +84,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
   const [applying, setApplying] = useState(false);
@@ -199,6 +201,35 @@ export default function SettingsPage() {
       );
     } catch (err) {
       setError(friendlyError(err, "Couldn't save that. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Undated materials and announcements imported before only study guides were queued.
+  const handleRemovePosts = async () => {
+    if (!user) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const snap = await fetchDashboardSnapshot(user.uid);
+      const posts = snap.deadlines.filter(
+        (d) => /^gc[ma]_/.test(d.google_event_id ?? "") && !d.due_date && !isStudyGuide(d.title)
+      );
+      let tasks = snap.tasks;
+      for (const post of posts) {
+        tasks = await deleteDeadlineAndTasks({
+          uid: user.uid,
+          deadlineId: post.id,
+          existingTasks: tasks,
+          existingDeadlines: snap.deadlines,
+        });
+      }
+      setMessage(`Removed ${posts.length} class ${posts.length === 1 ? "post" : "posts"}.`);
+      setConfirmCleanup(false);
+    } catch (err) {
+      setError(friendlyError(err, "Couldn't remove them all. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -466,6 +497,24 @@ export default function SettingsPage() {
                 ) : (
                   <p className="mt-2 text-xs text-zinc-400">Sync once to list your classes here.</p>
                 )}
+              </div>
+
+              <div className="mt-5 border-t border-[#27272A] pt-4">
+                <p className="text-xs text-zinc-400">
+                  Remove undated materials and announcements that aren&rsquo;t study guides from
+                  your deadlines. Assignments and dated items stay.
+                </p>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    if (confirmCleanup) void handleRemovePosts();
+                    else setConfirmCleanup(true);
+                  }}
+                  className="mt-2 rounded-lg border border-[#27272A] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white disabled:opacity-50"
+                >
+                  {confirmCleanup ? "Tap again to remove them" : "Remove class posts"}
+                </button>
               </div>
 
               <div className="mt-5 border-t border-[#27272A] pt-4">

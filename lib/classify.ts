@@ -107,6 +107,14 @@ export function looksAcademic(title: string): boolean {
   return isRecognizable(title) || /\b(due|submission|submit|deliverable)\b/i.test(title);
 }
 
+const STUDY_GUIDE =
+  /\b(?:(?:study|revision|review)[\s-]*(?:guides?|sheets?|pack(?:et)?s?)|(?:mid[\s-]?term|final|exam|test)s?[\s-]+(?:review|revision))\b/i;
+
+/** The only class posts that go into the study queue. Everything else belongs in the Vault. */
+export function isStudyGuide(title: string): boolean {
+  return STUDY_GUIDE.test(title.replace(/_/g, " "));
+}
+
 export function pickSubjectGem(text: string): GemName | null {
   // Matches the start of a word (so "mathematics" and "statistics" count) and, for a few roots,
   // the middle of one ("macroeconomics", "biochemistry", "biophysics").

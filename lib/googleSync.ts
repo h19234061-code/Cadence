@@ -2,6 +2,7 @@ import { signInForGoogleSync } from "@/lib/firebase";
 import {
   createDeadlineWithSchedule,
   fetchDashboardSnapshot,
+  saveCourse,
   scheduleTbdDeadline,
   syncScheduleChanges,
   type CourseRecord,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/firestore";
 import {
   classifyTitle,
+  isStudyGuide,
   looksAcademic,
   matchesIgnoreWord,
   mentionsOldSchoolYear,
@@ -108,6 +110,29 @@ function findExisting(
   );
 }
 
+/** Finds the class by name, or adds it to the list. The caller saves a new one. */
+function ensureCourse(
+  state: PlanState,
+  courseName: string,
+  recommendedGem: CourseRecord["recommended_gem"]
+): { course: CourseRecord; isNewCourse: boolean } {
+  const cleanName = courseName.split(" - ")[0].trim() || "Google Classroom";
+  const found = state.courses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
+  if (found) return { course: found, isNewCourse: false };
+  const stamp = new Date().toISOString();
+  const course: CourseRecord = {
+    id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    color: pickCourseColor(state.courses.length),
+    active_school_year: currentSchoolYear(),
+    recommended_gem: recommendedGem,
+    created_at: stamp,
+    updated_at: stamp,
+  };
+  state.courses = [...state.courses, course];
+  return { course, isNewCourse: true };
+}
+
 /** Creates the class if needed, then the deadline and its study plan. */
 async function addDeadline(
   context: PlanContext,
@@ -120,22 +145,7 @@ async function addDeadline(
     ? (pickSubjectGem(`${item.title} ${item.courseName}`.toLowerCase()) ??
       "Project & Assignment Architect")
     : classified.recommendedGem;
-  const cleanName = item.courseName.split(" - ")[0].trim() || "Google Classroom";
-  let course = state.courses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
-  const isNewCourse = !course;
-  if (!course) {
-    const stamp = new Date().toISOString();
-    course = {
-      id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: cleanName,
-      color: pickCourseColor(state.courses.length),
-      active_school_year: currentSchoolYear(),
-      recommended_gem: recommendedGem,
-      created_at: stamp,
-      updated_at: stamp,
-    };
-    state.courses = [...state.courses, course];
-  }
+  const { course, isNewCourse } = ensureCourse(state, item.courseName, recommendedGem);
 
   const created = await createDeadlineWithSchedule({
     ...context,
@@ -310,6 +320,37 @@ async function fetchTurnedInIds(classroomCourseId: string, token: string): Promi
   }
 }
 
+interface Attachment {
+  title?: string;
+  alternateLink?: string;
+  url?: string;
+  formUrl?: string;
+}
+
+interface ClassMaterial {
+  id?: string;
+  title?: string;
+  description?: string;
+  alternateLink?: string;
+  creationTime?: string;
+  materials?: Array<{
+    driveFile?: { driveFile?: Attachment };
+    link?: Attachment;
+    youtubeVideo?: Attachment;
+    form?: Attachment;
+  }>;
+}
+
+/** What the Vault keeps: the post's own words and links. Attached files aren't opened. */
+function describeMaterial(m: ClassMaterial): string {
+  const links = (m.materials ?? []).flatMap((entry) => {
+    const item = entry.driveFile?.driveFile ?? entry.link ?? entry.youtubeVideo ?? entry.form;
+    const url = item?.alternateLink ?? item?.url ?? item?.formUrl;
+    return url ? [`${item?.title ?? "Attachment"}: ${url}`] : [];
+  });
+  return [m.title, m.description, ...links, m.alternateLink].filter(Boolean).join("\n");
+}
+
 // ---------------------------------------------------------------------- sync
 
 /**
@@ -376,7 +417,8 @@ export async function syncGoogleCalendarAndClassroom(
   const daysAhead = (days: number) => new Date(Date.now() + days * 86_400_000);
   const importUntil = toCalendarDate(daysAhead(IMPORT_WINDOW_DAYS));
 
-  const vaultDrafts: VaultDraft[] = [];
+  // The class is filled in after the deadlines, which may create it.
+  const vaultDrafts: Array<VaultDraft & { courseName: string }> = [];
   let vaultNote = "";
   let materialNote = "";
   const calendarItems: Candidate[] = [];
@@ -448,16 +490,17 @@ export async function syncGoogleCalendarAndClassroom(
     "courses",
     token
   );
-  // Materials and exam announcements have no due date; they're planned from their post date.
+  const isOld = (postedAt?: string) =>
+    Boolean(postedAt) && Date.now() - new Date(postedAt!).getTime() > UNDATED_MAX_AGE_DAYS * 86_400_000;
+  // Study guides have no due date; they're planned from their post date.
   const addPost = (eventId: string, title: string, courseName: string, postedAt?: string) => {
-    if (!title || matchesIgnoreWord(title, userKeywords) || ignoredIds.has(eventId)) return;
-    const ageDays = postedAt ? (Date.now() - new Date(postedAt).getTime()) / 86_400_000 : 0;
+    if (!isStudyGuide(title) || matchesIgnoreWord(title, userKeywords) || ignoredIds.has(eventId)) return;
     courseworkItems.push({
       eventId,
       title,
       dueDate: "",
       courseName,
-      skipped: ageDays > UNDATED_MAX_AGE_DAYS,
+      skipped: isOld(postedAt),
       isPost: true,
     });
   };
@@ -476,12 +519,10 @@ export async function syncGoogleCalendarAndClassroom(
       const posts = await fetchAnnouncements(gcId, token);
       if (posts.status === "scope_missing") vaultNote = " Announcements need permission: sync again and allow it.";
       if (posts.status === "error") vaultNote = " Some announcements couldn't load: sync again to retry.";
-      const className = gcName.split(" - ")[0].trim().toLowerCase();
-      const classId = courses.find((c) => c.name.toLowerCase() === className)?.id ?? null;
       for (const post of posts.items) {
         const clean = stripVisuals([post.text], post.title);
         vaultDrafts.push({
-          title: post.title, text: clean.text, classId, topic: "announcements",
+          title: post.title, text: clean.text, classId: null, courseName: gcName, topic: "announcements",
           sourceType: "announcement", materialRole: suggestMaterialRole(post.title),
           visualRefs: clean.visualRefs, schedule: extractSchedule(post.text), scope: "",
           externalSourceId: `classroom-announcement:${gcId}:${post.id}`,
@@ -489,14 +530,24 @@ export async function syncGoogleCalendarAndClassroom(
         addPost(`gca_${post.id}`, post.title, gcName, post.updateTime);
       }
 
-      const materials = await googleList<{ id?: string; title?: string; creationTime?: string }>(
+      const materials = await googleList<ClassMaterial>(
         `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWorkMaterials?courseWorkMaterialStates=PUBLISHED`,
         "courseWorkMaterial",
         token
       );
       if (!materials) materialNote = " Class materials couldn't load: sync again and allow access.";
       for (const m of materials ?? []) {
-        if (m.id) addPost(`gcm_${m.id}`, (m.title ?? "").trim(), gcName, m.creationTime);
+        const title = (m.title ?? "").trim();
+        if (!m.id || !title) continue;
+        addPost(`gcm_${m.id}`, title, gcName, m.creationTime);
+        if (matchesIgnoreWord(title, userKeywords) || isOld(m.creationTime)) continue;
+        const clean = stripVisuals([describeMaterial(m)], title);
+        vaultDrafts.push({
+          title, text: clean.text, classId: null, courseName: gcName, topic: "materials",
+          sourceType: isStudyGuide(title) ? "guide" : "notes",
+          materialRole: suggestMaterialRole(title), visualRefs: clean.visualRefs,
+          schedule: null, scope: "", externalSourceId: `classroom-material:${gcId}:${m.id}`,
+        });
       }
 
       const items = await googleList<{
@@ -586,9 +637,16 @@ export async function syncGoogleCalendarAndClassroom(
   }
 
   if (vaultDrafts.length) {
-    const saved = await saveVaultItems(uid, vaultDrafts);
-    if (!saved.ok) vaultNote = " Announcements weren't saved to the vault: sync again to retry.";
-    else if (saved.value.blockedByBacklog) vaultNote = " No Class is full: triage it in the Vault, then sync again.";
+    const drafts: VaultDraft[] = [];
+    for (const { courseName, ...draft } of vaultDrafts) {
+      const gem = pickSubjectGem(courseName.toLowerCase()) ?? "Concept Explorer";
+      const { course, isNewCourse } = ensureCourse(state, courseName, gem);
+      if (isNewCourse) await saveCourse(uid, course);
+      drafts.push({ ...draft, classId: course.id });
+    }
+    const saved = await saveVaultItems(uid, drafts);
+    if (!saved.ok) vaultNote = " Class posts weren't saved to the Vault: sync again to retry.";
+    else if (saved.value.addedCount > 0) vaultNote += ` ${saved.value.addedCount} added to the Vault.`;
   }
 
   return {
