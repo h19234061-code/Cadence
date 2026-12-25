@@ -27,11 +27,11 @@ describe("adding a deadline", () => {
     expect(result.tasks.some((t) => t.deadline_id === "bio")).toBe(true);
   });
 
-  it("keeps sessions that don't fit, flags them and warns", () => {
+  it("leaves out sessions that exceed the limits and warns", () => {
     const exams = [1, 2, 3, 4, 5, 6].map((n) => exam(`e${n}`, "2026-12-30"));
     const result = build(exams, { today: "2026-12-25" });
-    expect(result.tasks.filter((t) => !t.is_finals_recall)).toHaveLength(30);
-    expect(result.tasks.some((t) => t.over_capacity)).toBe(true);
+    expect(result.tasks.filter((t) => !t.is_finals_recall).length).toBeLessThan(30);
+    expect(result.warnings.some((w) => w.message.startsWith("Not planned"))).toBe(true);
     expect(result.warnings.length).toBeGreaterThan(0);
   });
 });

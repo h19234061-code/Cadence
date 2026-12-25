@@ -318,6 +318,7 @@ function TutorWorkspaceInner() {
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
+        signal: AbortSignal.timeout(75_000),
         headers: {
           "Content-Type": "application/json",
           "x-gemini-key": geminiKey,

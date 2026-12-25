@@ -16,6 +16,7 @@ import {
   MATERIAL_TOTAL_LIMIT_BYTES,
   MaterialError,
   saveFileMaterial,
+  shrinkPhoto,
   saveNoteMaterial,
   usedBytes,
   type MaterialRecord,
@@ -139,8 +140,10 @@ function MaterialsInner() {
     setMessage(null);
     const target = targetDeadlineId || null;
     let saved = 0;
-    for (const file of Array.from(fileList)) {
+    for (const original of Array.from(fileList)) {
+      let file = original;
       try {
+        file = await shrinkPhoto(original);
         if (file.size > MATERIAL_MAX_FILE_BYTES) {
           throw new MaterialError(`${file.name} is over 2.5 MB. Try fewer pages or a smaller file.`);
         }

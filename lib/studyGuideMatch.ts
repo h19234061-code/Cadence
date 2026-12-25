@@ -11,6 +11,29 @@ import { extractPages } from "@/features/vault/extract";
 import { saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
 
+/** A sample from the start, middle and end, so a title page doesn't decide the match. */
+export function sample(text: string): string {
+  const middle = Math.floor(text.length / 2);
+  return text.length <= 780 ? text : [text.slice(0, 260), text.slice(middle, middle + 260), text.slice(-260)].join(" … ");
+}
+
+/** The parts of a long file that mention the guide's topics, in their original order. */
+export function relevantExcerpt(text: string, topics: string[], limit: number): string {
+  if (text.length <= limit) return text;
+  const words = topics.join(" ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3);
+  const parts = (text.match(/[\s\S]{1,800}/g) ?? []).map((part, index) => ({
+    part,
+    index,
+    score: words.filter((w) => part.toLowerCase().includes(w)).length,
+  }));
+  return parts
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, Math.floor(limit / 800))
+    .sort((a, b) => a.index - b.index)
+    .map((p) => p.part)
+    .join("\n…\n");
+}
+
 const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const AUTO = "Auto: ";
 /** The chat route sends 20,000 characters of notes, shared by up to 4 files. */
@@ -132,18 +155,21 @@ export async function matchStudyGuides(params: {
     if (handled >= 3) break;
     if (deadline.due_date && deadline.due_date < today) continue;
     const attached = materials.filter((m) => m.deadline_ids.includes(deadline.id));
-    if (attached.some((m) => m.name.startsWith(AUTO))) continue; // already matched
     const course = courses.find((c) => c.id === deadline.course_id);
     const files = classFiles.find(
       (c) => c.courseName.split(" - ")[0].trim().toLowerCase() === course?.name.toLowerCase()
     )?.files;
     if (!course || !files) continue;
-    const uploaded = attached.find((m) => isStudyGuide(m.name));
+    const uploaded = attached.find((m) => !m.name.startsWith(AUTO) && isStudyGuide(m.name));
     const postId = deadline.google_event_id?.startsWith("gcm_")
       ? deadline.google_event_id.slice(4)
       : "";
     const posted = files.find((f) => f.postId === postId && isStudyGuide(deadline.title));
     if (!uploaded && !posted) continue;
+    // Runs again only when the guide or the class's files change.
+    const memory = `cadence_guide_${uid}_${deadline.id}`;
+    const signature = [uploaded?.id ?? posted?.id, ...files.map((f) => f.id)].join(",");
+    if (window.localStorage.getItem(memory) === signature) continue;
     handled += 1;
 
     try {
@@ -168,7 +194,7 @@ export async function matchStudyGuides(params: {
         headers: { "Content-Type": "application/json", "x-gemini-key": key },
         body: JSON.stringify({
           guide: guide.inline ?? { text: guide.text },
-          candidates: read.map((f) => ({ id: f.id, title: f.title, excerpt: f.text.slice(0, 800) })),
+          candidates: read.map((f) => ({ id: f.id, title: f.title, excerpt: sample(f.text) })),
         }),
         signal: AbortSignal.timeout(60_000),
       });
@@ -176,9 +202,14 @@ export async function matchStudyGuides(params: {
         failed = true;
         continue;
       }
-      const { ids } = (await res.json()) as { ids: string[] };
-      const picked = read.filter((f) => ids.includes(f.id));
-      if (picked.length === 0) continue;
+      const { ids, topics } = (await res.json()) as { ids: string[]; topics: string[] };
+      const picked = read.filter(
+        (f) => ids.includes(f.id) && !attached.some((m) => m.name === `${AUTO}${f.title}`.slice(0, 120))
+      );
+      if (picked.length === 0) {
+        window.localStorage.setItem(memory, signature);
+        continue;
+      }
 
       const saved = await saveVaultItems(
         uid,
@@ -186,7 +217,7 @@ export async function matchStudyGuides(params: {
           title: f.title,
           text: f.text,
           classId: course.id,
-          topic: "materials",
+          topic: f.title,
           sourceType: "notes" as const,
           materialRole: suggestMaterialRole(f.title),
           visualRefs: [],
@@ -195,17 +226,18 @@ export async function matchStudyGuides(params: {
           externalSourceId: `classroom-file:${f.id}`,
         }))
       );
-      if (!saved.ok) failed = true;
+      if (!saved.ok) throw new Error(saved.error.message);
       for (const f of picked) {
         await saveNoteMaterial({
           uid,
           courseId: course.id,
           deadlineId: deadline.id,
           name: `${AUTO}${f.title}`,
-          text: f.text.slice(0, NOTE_CHARS),
+          text: relevantExcerpt(f.text, topics, NOTE_CHARS),
         });
         added += 1;
       }
+      window.localStorage.setItem(memory, signature);
     } catch (err) {
       if (err instanceof Error && err.message === "Drive 403") blocked = true;
       else failed = true;

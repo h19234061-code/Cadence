@@ -310,6 +310,9 @@ export default function DeadlinesPage() {
       markSynced(user.uid);
       setCalendarPicks(result.picks);
       setStatusBanner(describeSyncResult(result));
+      void result.studyGuides?.then((note) => {
+        if (note) setStatusBanner((banner) => `${banner ?? ""}${note}`);
+      });
     } catch (err) {
       setErrorBanner(
         err instanceof GoogleSyncError

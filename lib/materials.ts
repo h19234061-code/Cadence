@@ -116,6 +116,20 @@ function cleanName(name: string, fallback: string): string {
   return trimmed || fallback;
 }
 
+/** Re-saves a large photo as a smaller JPEG. Other files come back unchanged. */
+export async function shrinkPhoto(file: File): Promise<File> {
+  if (file.size <= MATERIAL_MAX_FILE_BYTES || !/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, 2200 / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+  return blob ? new File([blob], file.name, { type: "image/jpeg" }) : file;
+}
+
 // ------------------------------------------------------------------- reading
 
 /** Metadata for saved materials (not the files themselves). Pass a class to narrow it. */

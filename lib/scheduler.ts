@@ -31,6 +31,8 @@ export interface StudyProfile {
   /** Multiplier applied to every study session's length. */
   durationFactor: number;
   maxTasksPerDay: number;
+  /** Hard ceiling on planned minutes per day. */
+  maxMinutesPerDay: number;
   maxLevelsPerDay: number;
   maxRolloverPerDay: number;
   /** Length of the recurring weekly review for each class (0 turns it off). */
@@ -47,6 +49,7 @@ export const STUDY_PROFILES: Record<StudyProfileId, StudyProfile> = {
     lookbackDays: LOOKBACK_DAYS,
     durationFactor: 1,
     maxTasksPerDay: MAX_TASKS_PER_DAY,
+    maxMinutesPerDay: 180,
     maxLevelsPerDay: MAX_LEVELS_PER_DAY,
     maxRolloverPerDay: MAX_ROLLOVER_PER_DAY,
     weeklyReviewMinutes: 0,
@@ -60,6 +63,7 @@ export const STUDY_PROFILES: Record<StudyProfileId, StudyProfile> = {
     lookbackDays: { QUIZ: 5, EXAM: 14, FINAL: 21, PROJECT: 0, ASSIGNMENT: 3 },
     durationFactor: 1.5,
     maxTasksPerDay: 4,
+    maxMinutesPerDay: 240,
     // Several classes each need their own five levels. A lower cap here only made sessions
     // fail to fit, so the nightly session limit is the real limit.
     maxLevelsPerDay: 4,
@@ -75,6 +79,7 @@ export const STUDY_PROFILES: Record<StudyProfileId, StudyProfile> = {
     lookbackDays: { QUIZ: 7, EXAM: 21, FINAL: 28, PROJECT: 0, ASSIGNMENT: 4 },
     durationFactor: 2,
     maxTasksPerDay: 5,
+    maxMinutesPerDay: 300,
     maxLevelsPerDay: 5,
     maxRolloverPerDay: 3,
     weeklyReviewMinutes: 90,
@@ -83,7 +88,7 @@ export const STUDY_PROFILES: Record<StudyProfileId, StudyProfile> = {
 };
 
 /** What the app uses when a person has not chosen yet. */
-export const DEFAULT_STUDY_PROFILE_ID: StudyProfileId = "college";
+export const DEFAULT_STUDY_PROFILE_ID: StudyProfileId = "standard";
 
 export function getStudyProfile(id?: StudyProfileId | null): StudyProfile {
   return STUDY_PROFILES[id ?? DEFAULT_STUDY_PROFILE_ID] ?? STUDY_PROFILES[DEFAULT_STUDY_PROFILE_ID];
@@ -629,6 +634,8 @@ function buildAssessmentTasks(
   }
 
   // Cumulative Finals Protection: +14d and +30d Boss Recall tasks
+  // Nothing comes after a final, so there is nothing to keep it fresh for.
+  if (deadline.type === "FINAL") return { tasks, warnings };
   const recall14Name = `14-Day Boss Recall: ${deadline.title}`;
   const recall30Name = `30-Day Boss Recall: ${deadline.title}`;
 
@@ -941,6 +948,7 @@ export function rebalanceSchedule(
   const maxTasks = options.profile?.maxTasksPerDay ?? MAX_TASKS_PER_DAY;
   const maxLevels = options.profile?.maxLevelsPerDay ?? MAX_LEVELS_PER_DAY;
   const maxRollover = options.profile?.maxRolloverPerDay ?? MAX_ROLLOVER_PER_DAY;
+  const maxMinutes = options.profile?.maxMinutesPerDay ?? STUDY_PROFILES.standard.maxMinutesPerDay;
 
   const nonEveningOrHistorical: StudyTask[] = [];
   const pinnedEvening: StudyTask[] = [];
@@ -968,13 +976,14 @@ export function rebalanceSchedule(
     taskCount: number;
     levelUnits: number;
     rolloverCount: number;
+    minutes: number;
   }
 
   const dayLoads = new Map<string, DayLoad>();
   const getLoad = (date: string): DayLoad => {
     let load = dayLoads.get(date);
     if (!load) {
-      load = { taskCount: 0, levelUnits: 0, rolloverCount: 0 };
+      load = { taskCount: 0, levelUnits: 0, rolloverCount: 0, minutes: 0 };
       dayLoads.set(date, load);
     }
     return load;
@@ -983,6 +992,7 @@ export function rebalanceSchedule(
   const addLoad = (date: string, task: StudyTask) => {
     const load = getLoad(date);
     load.taskCount += 1;
+    load.minutes += task.duration_mins;
     load.levelUnits += getTaskLevelUnits(task);
     if (task.rolled_over_from) {
       load.rolloverCount += 1;
@@ -996,6 +1006,7 @@ export function rebalanceSchedule(
   const canPlace = (date: string, task: StudyTask): boolean => {
     const load = getLoad(date);
     if (load.taskCount + 1 > maxTasks) return false;
+    if (load.minutes + task.duration_mins > maxMinutes) return false;
     const units = getTaskLevelUnits(task);
     if (units > 0 && load.levelUnits + units > maxLevels) return false;
     if (task.rolled_over_from && load.rolloverCount + 1 > maxRollover) return false;
@@ -1056,9 +1067,11 @@ export function rebalanceSchedule(
       !task.is_finals_recall &&
       (deadline ? ASSESSMENT_TYPES.has(deadline.type) : task.task_type === "STUDY");
 
+    // Nothing can prepare for an exam that has already happened.
+    if (isPreExamBounded && dueDay && diffDays(today, dueDay) < 0) continue;
     const maxAllowedDate =
-      isPreExamBounded && dueDay && diffDays(today, dueDay) > 0
-        ? addDays(dueDay, -1)
+      isPreExamBounded && dueDay
+        ? diffDays(today, dueDay) > 0 ? addDays(dueDay, -1) : dueDay
         : null;
 
     let candidateDate = maxDate(task.scheduled_date, today);
@@ -1101,23 +1114,17 @@ export function rebalanceSchedule(
       }
     }
 
-    // No day has room. Keep the session on the lightest day and say so, never drop it.
+    // No day has room: leave it out and say so, so no night exceeds the limits.
     if (!placedTask) {
-      let best = candidateDate;
-      const last = maxAllowedDate ? maxDate(candidateDate, maxAllowedDate) : candidateDate;
-      for (let day = candidateDate; diffDays(day, last) >= 0; day = addDays(day, 1)) {
-        if (getLoad(day).taskCount < getLoad(best).taskCount) best = day;
-      }
-      placedTask = { ...task, scheduled_date: best, over_capacity: true };
-      addLoad(best, placedTask);
       const title = deadline?.title ?? task.stage_name;
       warnings.push({
         deadline_id: task.deadline_id ?? task.id,
         deadline_title: title,
         code: "TIGHT_SCHEDULE_WARNING",
-        message: `Tight Schedule Warning: "${task.stage_name}" for ${title} is over your daily limit (max ${maxTasks} evening tasks / ${maxLevels} levels per day). It is planned for ${best} anyway.`,
-        scheduled_date: best,
+        message: `Not planned: "${task.stage_name}" for ${title} doesn't fit your daily limit (${maxTasks} sessions, ${maxMinutes} minutes).`,
+        scheduled_date: candidateDate,
       });
+      continue;
     }
 
     placed.push(placedTask);
@@ -1292,7 +1299,13 @@ export function rolloverMissedTasks(
     level_units: getTaskLevelUnits(t),
   }));
 
-  const rematerialized: StudyTask[] = [...missed]
+  const examPassed = (t: StudyTask) => {
+    const dl = t.deadline_id ? deadlineMap.get(t.deadline_id) : undefined;
+    return Boolean(dl && ASSESSMENT_TYPES.has(dl.type) && diffDays(today, toCalendarDate(dl.due_date)) <= 0);
+  };
+
+  const rematerialized: StudyTask[] = missed
+    .filter((t) => !examPassed(t))
     .sort(compareTaskPriority)
     .map((t) => ({
       ...t,

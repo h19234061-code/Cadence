@@ -12,6 +12,12 @@ import { RetryToast, type Failure } from "./RetryToast";
 interface Question { question: string; answer: string; topic?: string }
 const SECONDS = 600;
 
+/** Announcements and link lists aren't material to be examined on. */
+const isDrillable = (f: VaultFile) =>
+  f.sourceType !== "announcement" &&
+  (!f.externalSourceId?.startsWith("classroom-material:") ||
+    f.text.split("\n").filter((line) => !line.includes("http")).join(" ").length >= 200);
+
 interface Props { uid: string; files: VaultFile[]; classId: string; topicSlug?: string; onClose: () => void }
 
 export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props) {
@@ -28,7 +34,7 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
   const revealed = submitted || left === 0;
   const [skipped, setSkipped] = useState<string[]>([]);
   const available = [...new Set(files.filter((f) => f.classId === classId).map((f) => f.topicSlug))];
-  const included = files.filter((f) => !skipped.includes(f.topicSlug));
+  const included = files.filter((f) => isDrillable(f) && !skipped.includes(f.topicSlug));
   const source = retrieveMaterials(included, intent, { classId, topicSlug, submitted: revealed });
   const topics = [...new Set(source.files.map((f) => f.topicSlug))];
   // Each topic gets an equal share, so the server's size limit can't drop one.
@@ -93,7 +99,7 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
       <div className="mx-auto max-w-2xl space-y-3">
         <div className="flex justify-between">
           <h2 className="font-semibold">{mixed ? "Practice test" : `Cold Gate: ${topicSlug}`}</h2>
-          <button type="button" onClick={onClose} className={pill(false)}>Close</button>
+          <button type="button" onClick={() => { if (!questions.length || window.confirm("Discard this drill? Your score won't be saved.")) onClose(); }} className={pill(false)}>Close</button>
         </div>
         {source.notice && <p className="text-xs text-zinc-400">{source.notice}</p>}
         <RetryToast failure={failure} />

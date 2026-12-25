@@ -329,7 +329,13 @@ export async function createDeadlineWithSchedule(params: {
 }> {
   const firestore = requireDb();
   const now = new Date().toISOString();
-  const dlRef = doc(userCollection(firestore, params.uid, "deadlines"));
+  // The same Google item gets the same ID on every device, so it can't be imported twice.
+  const deadlines = userCollection(firestore, params.uid, "deadlines");
+  const dlRef = params.googleEventId
+    ? doc(deadlines, `g_${params.googleEventId.replace(/[^\w-]/g, "_")}`)
+    : doc(deadlines);
+  let taskNumber = 0;
+  const idFactory = params.googleEventId ? () => `t_${dlRef.id}_${taskNumber++}` : undefined;
   const isTbd = Boolean(params.isTbd || !params.dueDate);
 
   const newDeadline: DeadlineRecord = {
@@ -368,6 +374,7 @@ export async function createDeadlineWithSchedule(params: {
     today: params.today,
     weaknessLogs: params.weaknessLogs,
     profile: params.profile,
+    idFactory,
   });
 
   const existingById = new Map(params.existingTasks.map((t) => [t.id, t]));

@@ -58,8 +58,6 @@ export interface GoogleSyncInput {
   tasks: StudyTaskRecord[];
   weaknessLogs: WeaknessLogRecord[];
   profile?: StudyProfile;
-  /** From the server connection. Without it, Sync opens the Google window. */
-  accessToken?: string;
 }
 
 export interface GoogleSyncResult {
@@ -72,6 +70,8 @@ export interface GoogleSyncResult {
   /** Calendar events that don't look like schoolwork, for the person to pick from. */
   picks: CalendarPick[];
   vaultNote?: string;
+  /** Finishes later with a sentence for the banner. */
+  studyGuides?: Promise<string>;
   /** Calendars and classes that didn't load this time. */
   failedSources?: string[];
 }
@@ -126,7 +126,7 @@ function ensureCourse(
   if (found) return { course: found, isNewCourse: false };
   const stamp = new Date().toISOString();
   const course: CourseRecord = {
-    id: `course_gcal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `course_gcal_${encodeURIComponent(cleanName.toLowerCase()).replace(/[^\w-]/g, "")}`,
     name: cleanName,
     color: pickCourseColor(state.courses.length),
     active_school_year: currentSchoolYear(),
@@ -170,6 +170,12 @@ async function addDeadline(
   state.tasks = created.tasks;
 }
 
+/** Takes the saved copy of each session, so one ticked while the sync ran stays ticked. */
+async function withSavedChanges(uid: string, tasks: StudyTaskRecord[]): Promise<StudyTaskRecord[]> {
+  const saved = new Map((await fetchDashboardSnapshot(uid)).tasks.map((t) => [t.id, t]));
+  return tasks.map((t) => saved.get(t.id) ?? t);
+}
+
 /** Applies Google's date to an imported deadline. Returns true when the date changed. */
 async function applyGoogleDate(
   context: PlanContext,
@@ -179,6 +185,7 @@ async function applyGoogleDate(
 ): Promise<boolean> {
   // Google hasn't moved it, so a date you changed inside Cadence stays.
   if (existing.google_due_date === googleDate) return false;
+  state.tasks = await withSavedChanges(context.uid, state.tasks);
 
   const updated: DeadlineRecord = {
     ...existing,
@@ -410,8 +417,8 @@ export async function syncGoogleCalendarAndClassroom(
   const { uid, loginHint, today, weaknessLogs, profile } = input;
 
   // The sign-in window must open straight from the tap, so this is the first await.
-  let token: string | null = input.accessToken ?? null;
-  if (!token) try {
+  let token: string | null;
+  try {
     const auth = await signInForGoogleSync(loginHint ?? undefined);
     if (auth.userCredential.user.uid !== uid) {
       throw new GoogleSyncError(
@@ -699,9 +706,8 @@ export async function syncGoogleCalendarAndClassroom(
     else if (saved.value.addedCount > 0) vaultNote += ` ${saved.value.addedCount} added to the Vault.`;
   }
 
-  let guideNote = "";
-  try {
-    guideNote = await matchStudyGuides({
+  // Not awaited: reading files can take minutes and the plan is already saved.
+  const studyGuides = matchStudyGuides({
       uid,
       token,
       today,
@@ -711,13 +717,13 @@ export async function syncGoogleCalendarAndClassroom(
         courseName: gcName,
         files: driveFilesOf(materials.items),
       })),
-    });
-  } catch {
-    guideNote = " Study guides couldn't be matched: sync again to retry.";
-  }
+  }).catch(() => " Study guides couldn't be matched: sync again to retry.");
+
+  state.tasks = await withSavedChanges(uid, state.tasks).catch(() => state.tasks);
 
   return {
-    vaultNote: vaultNote + materialNote + guideNote,
+    studyGuides,
+    vaultNote: vaultNote + materialNote,
     failedSources: Array.from(failed),
     ...state,
     importedCount,

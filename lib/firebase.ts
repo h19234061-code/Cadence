@@ -140,6 +140,3 @@ export async function signOutUser(): Promise<void> {
 }
 
 export { app, auth, db, googleProvider };
-
-/** The permissions Sync asks for, shared with the automatic-sync connection. */
-export const syncScopes = (): string[] => syncProvider.getScopes();
