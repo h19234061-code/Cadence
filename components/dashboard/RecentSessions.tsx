@@ -34,6 +34,12 @@ function sessionHref(session: ChatSessionRecord): string {
     params.set("taskId", session.task_id ?? session.id.slice("task_".length));
     params.set("gem", session.gem_type);
   }
+  if (session.id.startsWith("dl_")) {
+    params.set("deadlineId", session.id.slice("dl_".length));
+    params.set("mode", "MASTERY_LADDER");
+    params.set("gem", session.gem_type);
+    if (session.task_id) params.set("taskId", session.task_id);
+  }
   return `/tutor?${params.toString()}`;
 }
 

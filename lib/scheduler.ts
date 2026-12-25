@@ -130,6 +130,8 @@ export interface StudyTask {
   level_target: number | null;
   level_units: number;
   is_manual_override: boolean;
+  /** Planned anyway because no day had room under the daily limits. */
+  over_capacity?: boolean;
   rolled_over_from: string | null;
   due_date: string | null; // YYYY-MM-DD of linked deadline
   is_finals_recall?: boolean;
@@ -360,6 +362,22 @@ function buildWeaknessPrompt(
   return `30-Day Boss Recall for ${deadline.title}: Long-term retention and cross-topic synthesis for cumulative finals readiness.`;
 }
 
+/** How many days of the full ladder the finished (or hand-moved) stages stand for. */
+function daysAlreadyCovered(completedStages: Set<string>): number {
+  let level = 0;
+  let drills = 0;
+  for (const name of completedStages) {
+    if (name.includes("Boss Recall")) continue;
+    if (/\(Day \d+\)/.test(name)) drills += 1;
+    else if (name.includes("Level 5")) level = Math.max(level, 5);
+    else if (name.includes("Levels 3 & 4") || name === "Level 4") level = Math.max(level, 4);
+    else if (name === "Level 3") level = Math.max(level, 3);
+    else if (name.includes("Levels 1 & 2")) level = Math.max(level, 2);
+  }
+  // Levels 1 & 2 share one day; every later level takes one.
+  return (level >= 2 ? level - 1 : 0) + drills;
+}
+
 function buildAssessmentTasks(
   deadline: DeadlineInput,
   today: string,
@@ -381,7 +399,11 @@ function buildAssessmentTasks(
 
   const startDay = computeStartDay(deadline.type, dueDay, today, profile);
   const lastPrepDay = daysUntilDue > 0 ? addDays(dueDay, -1) : today;
-  const windowDays = Math.max(1, diffDays(startDay, lastPrepDay) + 1);
+  const daysLeft = Math.max(1, diffDays(startDay, lastPrepDay) + 1);
+  // Finished work counts as days already spent, so a rebuild continues the ladder
+  // from the next level instead of squeezing it into the end of the window.
+  const skipped = daysAlreadyCovered(completedStages);
+  const windowDays = daysLeft + skipped;
 
   const stageSpecs: Array<{
     dayOffset: number;
@@ -576,10 +598,10 @@ function buildAssessmentTasks(
   }
 
   for (const spec of stageSpecs) {
-    if (completedStages.has(spec.stage_name)) {
+    if (completedStages.has(spec.stage_name) || spec.dayOffset < skipped) {
       continue;
     }
-    const scheduledDate = addDays(startDay, spec.dayOffset);
+    const scheduledDate = addDays(startDay, spec.dayOffset - skipped);
     const remaining = diffDays(scheduledDate, dueDay);
     const basePriority = computePriority(deadline.type, remaining);
     const priority = spec.priorityBoost ? Math.min(basePriority, spec.priorityBoost) : basePriority;
@@ -929,6 +951,10 @@ export function rebalanceSchedule(
       ...task,
       level_units: getTaskLevelUnits(task),
     };
+    // Decided again below for every task that can still move.
+    if (normalized.over_capacity && normalized.status === "PENDING" && !normalized.is_manual_override) {
+      normalized.over_capacity = false;
+    }
     if (!isEveningTask(normalized)) {
       nonEveningOrHistorical.push(normalized);
     } else if (normalized.status === "COMPLETED" || normalized.is_manual_override) {
@@ -1075,20 +1101,28 @@ export function rebalanceSchedule(
       }
     }
 
-    if (placedTask) {
-      placed.push(placedTask);
-      if (placedTask.deadline_id && !placedTask.is_finals_recall) {
-        minDateByDeadline.set(placedTask.deadline_id, placedTask.scheduled_date);
+    // No day has room. Keep the session on the lightest day and say so, never drop it.
+    if (!placedTask) {
+      let best = candidateDate;
+      const last = maxAllowedDate ? maxDate(candidateDate, maxAllowedDate) : candidateDate;
+      for (let day = candidateDate; diffDays(day, last) >= 0; day = addDays(day, 1)) {
+        if (getLoad(day).taskCount < getLoad(best).taskCount) best = day;
       }
-    } else {
-      const fallbackTitle = deadline?.title ?? task.stage_name;
+      placedTask = { ...task, scheduled_date: best, over_capacity: true };
+      addLoad(best, placedTask);
+      const title = deadline?.title ?? task.stage_name;
       warnings.push({
         deadline_id: task.deadline_id ?? task.id,
-        deadline_title: fallbackTitle,
+        deadline_title: title,
         code: "TIGHT_SCHEDULE_WARNING",
-        message: `Tight Schedule Warning: Could not place "${task.stage_name}" before ${maxAllowedDate ?? dueDay ?? "deadline"} without violating daily caps (max ${maxTasks} evening tasks / ${maxLevels} levels per day).`,
-        scheduled_date: maxAllowedDate ?? candidateDate,
+        message: `Tight Schedule Warning: "${task.stage_name}" for ${title} is over your daily limit (max ${maxTasks} evening tasks / ${maxLevels} levels per day). It is planned for ${best} anyway.`,
+        scheduled_date: best,
       });
+    }
+
+    placed.push(placedTask);
+    if (placedTask.deadline_id && !placedTask.is_finals_recall) {
+      minDateByDeadline.set(placedTask.deadline_id, placedTask.scheduled_date);
     }
   }
 
@@ -1114,8 +1148,13 @@ export function buildScheduleForDeadlines(
     : toCalendarDate(new Date(), options.timeZone);
   const existing = options.existingTasks ?? [];
 
+  // A past exam generates nothing new, so its pending recalls must be carried over.
+  const pastIds = new Set(
+    deadlines.filter((d) => diffDays(today, toCalendarDate(d.due_date)) < 0).map((d) => d.id)
+  );
   const preservedTasks = existing.filter(
     (t) =>
+      (t.is_finals_recall && t.deadline_id !== null && pastIds.has(t.deadline_id)) ||
       t.status === "COMPLETED" ||
       t.status === "ROLLED_OVER" ||
       t.is_manual_override ||
@@ -1161,6 +1200,47 @@ export function buildScheduleForDeadlines(
   return {
     tasks: balanced.tasks,
     warnings: [...warnings, ...balanced.warnings],
+  };
+}
+
+/**
+ * Plans one new (or newly moved) deadline around the tasks that already exist. Nothing
+ * existing is moved, renamed or removed: it only counts toward the daily limits.
+ */
+export function addToSchedule(
+  deadline: DeadlineInput,
+  courseDeadlines: DeadlineInput[],
+  existing: StudyTask[],
+  options: ScheduleEngineOptions = {}
+): ScheduleResult {
+  const today = options.today
+    ? toCalendarDate(options.today, options.timeZone)
+    : toCalendarDate(new Date(), options.timeZone);
+  const profile = options.profile ?? STUDY_PROFILES.standard;
+  // The prefix keeps the pinned copies apart from the new tasks after balancing.
+  const PINNED = "pinned:";
+  const pinned = existing.map((t) => ({ ...t, id: PINNED + t.id, is_manual_override: true }));
+  const fresh = generateDeadlineTasks(deadline, { ...options, today, existingTasks: existing });
+  const weekly = buildWeeklyReviewTasks(
+    courseDeadlines.filter((d) => d.course_id === deadline.course_id),
+    pinned,
+    existing,
+    today,
+    profile,
+    options.idFactory ?? (() => defaultIdFactory("task"))
+  );
+  const added = [...fresh.tasks, ...weekly];
+  const balanced = rebalanceSchedule([...pinned, ...added], {
+    today,
+    timeZone: options.timeZone,
+    deadlines: courseDeadlines,
+    profile,
+  });
+  return {
+    tasks: [...existing, ...balanced.tasks.filter((t) => !t.id.startsWith(PINNED))].sort((a, b) =>
+      a.scheduled_date.localeCompare(b.scheduled_date)
+    ),
+    warnings: [...fresh.warnings, ...balanced.warnings],
   };
 }
 
@@ -1303,28 +1383,19 @@ export function rescheduleDeadline(
     }
   }
 
-  const generated = generateDeadlineTasks(updatedDeadline, {
-    ...options,
-    today,
-    existingTasks: keptTasks,
-  });
-
   const mergedDeadlines = options.deadlines
     ? options.deadlines.map((d) => (d.id === updatedDeadline.id ? updatedDeadline : d))
     : [updatedDeadline];
-
-  const balanced = rebalanceSchedule([...keptTasks, ...generated.tasks], {
+  const planned = addToSchedule(updatedDeadline, mergedDeadlines, keptTasks, {
+    ...options,
     today,
-    timeZone: options.timeZone,
-    deadlines: mergedDeadlines,
-    profile: options.profile,
   });
 
   return {
-    tasks: balanced.tasks,
+    tasks: planned.tasks,
     preservedCount: keptTasks.length,
     removedCount,
-    generatedCount: generated.tasks.length,
-    warnings: [...generated.warnings, ...balanced.warnings],
+    generatedCount: planned.tasks.length - keptTasks.length,
+    warnings: planned.warnings,
   };
 }

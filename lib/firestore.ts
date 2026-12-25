@@ -10,12 +10,15 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { settleWrite } from "@/lib/settleWrite";
 import type { GemName, ParsedWeaknessTag, TutorMode } from "@/lib/gems";
 import {
   addDays,
+  addToSchedule,
   buildScheduleForDeadlines,
   WEEKLY_REVIEW_PREFIX,
   type DeadlineInput,
+  type ScheduleWarning,
   type StudyProfile,
   type StudyTask,
   type TaskStatus,
@@ -104,6 +107,7 @@ function createChunkedBatch(firestore: Firestore) {
       ops.push({ kind: "delete", ref });
     },
     async commit(): Promise<void> {
+      const writes: Promise<void>[] = [];
       for (let start = 0; start < ops.length; start += MAX_BATCH_OPS) {
         const batch = writeBatch(firestore);
         for (const op of ops.slice(start, start + MAX_BATCH_OPS)) {
@@ -113,8 +117,9 @@ function createChunkedBatch(firestore: Firestore) {
             batch.delete(op.ref);
           }
         }
-        await batch.commit();
+        writes.push(batch.commit());
       }
+      await settleWrite(Promise.all(writes));
     },
   };
 }
@@ -189,10 +194,10 @@ export async function updateStudyTaskStatus(
 ): Promise<void> {
   const firestore = requireDb();
   const ref = doc(firestore, "users", uid, "study_tasks", taskId);
-  await updateDoc(ref, {
+  await settleWrite(updateDoc(ref, {
     status,
     updated_at: new Date().toISOString(),
-  });
+  }));
 }
 
 /**
@@ -250,7 +255,7 @@ export async function syncScheduleChanges(params: {
     );
   }
 
-  await batch.commit();
+  await settleWrite(batch.commit());
   return stampedTasks;
 }
 
@@ -293,7 +298,7 @@ export async function createColdReviewTask(params: {
 
   const batch = createChunkedBatch(firestore);
   batch.set(ref, stripUndefined(task as unknown as Record<string, unknown>));
-  await batch.commit();
+  await settleWrite(batch.commit());
   return task;
 }
 
@@ -320,6 +325,7 @@ export async function createDeadlineWithSchedule(params: {
 }): Promise<{
   deadline: DeadlineRecord;
   tasks: StudyTaskRecord[];
+  warnings: ScheduleWarning[];
 }> {
   const firestore = requireDb();
   const now = new Date().toISOString();
@@ -351,27 +357,18 @@ export async function createDeadlineWithSchedule(params: {
   batch.set(dlRef, stripUndefined(newDeadline as unknown as Record<string, unknown>));
 
   if (isTbd) {
-    await batch.commit();
-    return { deadline: newDeadline, tasks: params.existingTasks };
+    await settleWrite(batch.commit());
+    return { deadline: newDeadline, tasks: params.existingTasks, warnings: [] };
   }
 
   const allDatedDeadlines = [...params.existingDeadlines, newDeadline].filter(
     (d) => !d.is_tbd && Boolean(d.due_date)
   );
-  const scheduled = buildScheduleForDeadlines(allDatedDeadlines, {
+  const scheduled = addToSchedule(newDeadline, allDatedDeadlines, params.existingTasks, {
     today: params.today,
-    existingTasks: params.existingTasks,
     weaknessLogs: params.weaknessLogs,
     profile: params.profile,
   });
-
-  const previousIds = new Set(params.existingTasks.map((t) => t.id));
-  const nextIds = new Set(scheduled.tasks.map((t) => t.id));
-  for (const prevId of previousIds) {
-    if (!nextIds.has(prevId)) {
-      batch.delete(doc(firestore, "users", params.uid, "study_tasks", prevId));
-    }
-  }
 
   const existingById = new Map(params.existingTasks.map((t) => [t.id, t]));
 
@@ -393,8 +390,8 @@ export async function createDeadlineWithSchedule(params: {
     return record;
   });
 
-  await batch.commit();
-  return { deadline: newDeadline, tasks: stampedTasks };
+  await settleWrite(batch.commit());
+  return { deadline: newDeadline, tasks: stampedTasks, warnings: scheduled.warnings };
 }
 
 /**
@@ -412,6 +409,7 @@ export async function scheduleTbdDeadline(params: {
 }): Promise<{
   deadline: DeadlineRecord;
   tasks: StudyTaskRecord[];
+  warnings: ScheduleWarning[];
 }> {
   const now = new Date().toISOString();
   const updatedDeadline: DeadlineRecord = {
@@ -425,9 +423,8 @@ export async function scheduleTbdDeadline(params: {
     .map((d) => (d.id === updatedDeadline.id ? updatedDeadline : d))
     .filter((d) => !d.is_tbd && Boolean(d.due_date));
 
-  const scheduled = buildScheduleForDeadlines(nextDatedDeadlines, {
+  const scheduled = addToSchedule(updatedDeadline, nextDatedDeadlines, params.existingTasks, {
     today: params.today,
-    existingTasks: params.existingTasks,
     weaknessLogs: params.weaknessLogs,
     profile: params.profile,
   });
@@ -440,7 +437,7 @@ export async function scheduleTbdDeadline(params: {
     updatedDeadline,
   });
 
-  return { deadline: updatedDeadline, tasks: savedTasks };
+  return { deadline: updatedDeadline, tasks: savedTasks, warnings: scheduled.warnings };
 }
 
 /**
@@ -453,7 +450,7 @@ export async function saveCourse(uid: string, course: CourseRecord): Promise<voi
     doc(requireDb(), "users", uid, "courses", course.id),
     stripUndefined(course as unknown as Record<string, unknown>)
   );
-  await batch.commit();
+  await settleWrite(batch.commit());
 }
 
 export async function deleteDeadlineAndTasks(params: {
@@ -491,7 +488,7 @@ export async function deleteDeadlineAndTasks(params: {
     }
   }
 
-  await batch.commit();
+  await settleWrite(batch.commit());
   return remainingTasks;
 }
 
@@ -692,7 +689,7 @@ export async function seedSampleStudyData(
       stripUndefined(t as unknown as Record<string, unknown>)
     );
   }
-  await batch.commit();
+  await settleWrite(batch.commit());
 
   return { courses, deadlines, tasks, weaknessLogs };
 }
@@ -755,10 +752,10 @@ export async function saveChatSession(
     ...session,
     updated_at: now,
   };
-  await setDoc(
+  await settleWrite(setDoc(
     doc(firestore, "users", uid, "chat_sessions", nextSession.id),
     stripUndefined(nextSession as unknown as Record<string, unknown>)
-  );
+  ));
   return nextSession;
 }
 
@@ -833,7 +830,7 @@ export async function addWeaknessLogs(params: {
     return record;
   });
 
-  await batch.commit();
+  await settleWrite(batch.commit());
   return created;
 }
 
@@ -846,7 +843,7 @@ export async function toggleWeaknessLogResolved(
   resolved: boolean
 ): Promise<void> {
   const firestore = requireDb();
-  await updateDoc(doc(firestore, "users", uid, "weakness_logs", logId), {
+  await settleWrite(updateDoc(doc(firestore, "users", uid, "weakness_logs", logId), {
     resolved,
-  });
+  }));
 }

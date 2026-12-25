@@ -59,6 +59,7 @@ import {
   type ParsedTutorResponse,
   type TutorMode,
 } from "@/lib/gems";
+import { withSavedMaterial } from "@/lib/tutorMaterials";
 
 function TutorWorkspaceInner() {
   const { user } = useAuth();
@@ -80,9 +81,16 @@ function TutorWorkspaceInner() {
   const stageParam = searchParams.get("stage");
 
   const initialGem = getGemByName(gemParam ?? "Concept Explorer");
+  // Mastery progress belongs to the deadline, so it carries from one day's mission to the next.
+  const deadlineParam = modeParam === "MASTERY_LADDER" ? searchParams.get("deadlineId") : null;
   const sessionId = useMemo(
-    () => (taskIdParam ? `task_${taskIdParam}` : `gem_${initialGem.id}`),
-    [taskIdParam, initialGem.id]
+    () =>
+      deadlineParam
+        ? `dl_${deadlineParam}`
+        : taskIdParam
+          ? `task_${taskIdParam}`
+          : `gem_${initialGem.id}`,
+    [deadlineParam, taskIdParam, initialGem.id]
   );
 
   const urlKey = `${gemParam ?? ""}|${modeParam ?? ""}|${taskIdParam ?? ""}`;
@@ -283,7 +291,17 @@ function TutorWorkspaceInner() {
     setErrorBanner(null);
     setAutoSaveToast(null);
 
-    const outgoingAttachments = [...attachments];
+    const saved = user
+      ? await withSavedMaterial({
+          uid: user.uid,
+          materials,
+          deadlineId: activeDeadlineId,
+          notesText,
+          attachments,
+        })
+      : { notesText, attachments, unopened: [] };
+    if (saved.unopened.length) setErrorBanner(`Couldn't open: ${saved.unopened.join(", ")}.`);
+    const outgoingAttachments = saved.attachments;
     const userMsg: ChatMessageRecord = {
       id: `msg_u_${Date.now()}`,
       role: "user",
@@ -311,9 +329,11 @@ function TutorWorkspaceInner() {
           currentStreak,
           messages: messages.map((m) => ({ role: m.role, text: m.text })),
           userMessage: userMsg.text,
-          notesText,
+          notesText: saved.notesText,
           stageName: stageParam ?? undefined,
-          weaknessLogs,
+          weaknessLogs: activeCourseId
+            ? weaknessLogs.filter((w) => w.course_id === activeCourseId)
+            : weaknessLogs,
           attachments: outgoingAttachments.map((a) => ({
             name: a.name,
             mimeType: a.mimeType,
@@ -396,7 +416,7 @@ function TutorWorkspaceInner() {
       );
       setSessionState((prev) => ({ ...prev, messages }));
       setComposerText(trimmed);
-      setAttachments(outgoingAttachments);
+      setAttachments(attachments);
     } finally {
       setSending(false);
     }

@@ -479,6 +479,7 @@ export default function DailyDashboardPage() {
         )
       );
       setTasks(created.tasks);
+      setWarnings(created.warnings);
       setStatusBanner(
         `Added "${created.deadline.title}" (due ${created.deadline.due_date}) and built your study plan.`
       );
@@ -545,6 +546,7 @@ export default function DailyDashboardPage() {
           .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""))
       );
       setTasks(result.tasks);
+      setWarnings(result.warnings);
       setStatusBanner(
         `Set "${deadline.title}" for ${newDueDate} and built your study plan.`
       );

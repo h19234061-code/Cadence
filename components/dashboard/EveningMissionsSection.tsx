@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { CourseRecord, StudyTaskRecord } from "@/lib/firestore";
 import { MAX_TASKS_PER_DAY } from "@/lib/scheduler";
+import { tutorHrefForTask } from "@/lib/taskLinks";
 
 interface EveningMissionsSectionProps {
   todayMissions: StudyTaskRecord[];
@@ -109,18 +110,7 @@ export function EveningMissionsSection({
                 <div className="space-y-2.5">
                   {courseTasks.map((task) => {
                     const isCompleted = task.status === "COMPLETED";
-                    const mode = "MASTERY_LADDER";
-                    const promptHint =
-                      task.cold_review_prompt ??
-                      task.evening_focus ??
-                      `Guide me through ${task.stage_name} for ${course?.name ?? "this course"}.`;
-                    const tutorHref = `/tutor?taskId=${encodeURIComponent(
-                      task.id
-                    )}&gem=${encodeURIComponent(
-                      task.recommended_gem
-                    )}&mode=${mode}&stage=${encodeURIComponent(
-                      task.stage_name
-                    )}&prompt=${encodeURIComponent(promptHint)}`;
+                    const tutorHref = tutorHrefForTask(task, course?.name);
 
                     return (
                       <div
@@ -162,6 +152,10 @@ export function EveningMissionsSection({
                                 <span className="rounded border border-[#27272A] px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-400">
                                   Level {task.level_target}
                                 </span>
+                              ) : null}
+
+                              {task.over_capacity ? (
+                                <span className="text-[11px] text-amber-300">Over daily limit</span>
                               ) : null}
 
                               {task.rolled_over_from ? (

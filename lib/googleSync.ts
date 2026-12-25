@@ -69,6 +69,8 @@ export interface GoogleSyncResult {
   /** Calendar events that don't look like schoolwork, for the person to pick from. */
   picks: CalendarPick[];
   vaultNote?: string;
+  /** Calendars and classes that didn't load this time. */
+  failedSources?: string[];
 }
 
 export interface CalendarPick {
@@ -270,6 +272,9 @@ function describeAuthError(err: unknown): string {
 }
 
 function describeApiFailure(status: number, service: string): string {
+  if (status === 504) {
+    return `${service} didn't respond. Check your connection and tap Sync again.`;
+  }
   if (status === 401) {
     return "Google rejected the sign-in. Tap Sync again.";
   }
@@ -279,45 +284,77 @@ function describeApiFailure(status: number, service: string): string {
   return `${service} returned an error (${status}). Please try again in a minute.`;
 }
 
-async function googleGet(url: string, token: string): Promise<Response> {
-  return fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+const REQUEST_TIMEOUT_MS = 15_000;
+const PARALLEL_REQUESTS = 4;
+
+/** A request that hangs or drops becomes a 504, so one bad source can't stall the sync. */
+const timedFetch: typeof fetch = async (input, init) => {
+  try {
+    const res = await fetch(input, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    // Reading the body here keeps the time limit on it too.
+    return new Response(await res.text(), { status: res.status });
+  } catch {
+    return new Response(null, { status: 504 });
+  }
+};
+
+function googleGet(url: string, token: string): Promise<Response> {
+  return timedFetch(url, { headers: { Authorization: `Bearer ${token}` } });
+}
+
+/** Runs `work` on every item, a few at a time, and keeps the order. */
+async function mapLimit<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL_REQUESTS }, worker));
+  return results;
 }
 
 // ----------------------------------------------------------------- classroom
 
-/** Reads every page of a Classroom list. Returns null if the first page fails. */
-async function googleList<T>(url: string, key: string, token: string): Promise<T[] | null> {
+/** Reads every page of a Classroom list. `ok` is false when any page fails. */
+async function googleList<T>(
+  url: string,
+  key: string,
+  token: string
+): Promise<{ items: T[]; ok: boolean }> {
   const items: T[] = [];
   let page = "";
   for (let n = 0; n < 20; n += 1) {
     const join = url.includes("?") ? "&" : "?";
     const res = await googleGet(page ? `${url}${join}pageToken=${encodeURIComponent(page)}` : url, token);
-    if (!res.ok) return n === 0 ? null : items;
+    if (!res.ok) return { items, ok: false };
     const data = (await res.json()) as Record<string, unknown>;
     items.push(...((data[key] as T[] | undefined) ?? []));
     page = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
     if (!page) break;
   }
-  return items;
+  return { items, ok: true };
 }
 
 /** IDs of coursework in this class that the student already turned in. */
-async function fetchTurnedInIds(classroomCourseId: string, token: string): Promise<Set<string>> {
-  try {
-    const list = await googleList<{ courseWorkId?: string; state?: string }>(
-      `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(classroomCourseId)}/courseWork/-/studentSubmissions?userId=me`,
-      "studentSubmissions",
-      token
-    );
-    return new Set(
-      (list ?? [])
-        .filter((s) => s.state === "TURNED_IN" || s.state === "RETURNED")
-        .map((s) => s.courseWorkId ?? "")
-        .filter(Boolean)
-    );
-  } catch {
-    return new Set();
-  }
+async function fetchTurnedInIds(
+  classroomCourseId: string,
+  token: string
+): Promise<{ ids: Set<string>; ok: boolean }> {
+  const list = await googleList<{ courseWorkId?: string; state?: string }>(
+    `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(classroomCourseId)}/courseWork/-/studentSubmissions?userId=me`,
+    "studentSubmissions",
+    token
+  );
+  const ids = new Set(
+    list.items
+      .filter((s) => s.state === "TURNED_IN" || s.state === "RETURNED")
+      .map((s) => s.courseWorkId ?? "")
+      .filter(Boolean)
+  );
+  return { ids, ok: list.ok };
 }
 
 interface Attachment {
@@ -349,6 +386,13 @@ function describeMaterial(m: ClassMaterial): string {
     return url ? [`${item?.title ?? "Attachment"}: ${url}`] : [];
   });
   return [m.title, m.description, ...links, m.alternateLink].filter(Boolean).join("\n");
+}
+
+interface CourseWork {
+  id?: string;
+  title?: string;
+  creationTime?: string;
+  dueDate?: { year?: number; month?: number; day?: number };
 }
 
 // ---------------------------------------------------------------------- sync
@@ -426,12 +470,15 @@ export async function syncGoogleCalendarAndClassroom(
   const skipContainer = (name: string) =>
     shouldSkipName(name, userKeywords) || mentionsOldSchoolYear(name.toLowerCase());
 
+  // Names of the sources that didn't load, so the result can't claim to be complete.
+  const failed = new Set<string>();
+
   // 1. Dated events from every calendar
-  for (const cal of calendars) {
+  await mapLimit(calendars, async (cal) => {
     const calId = cal.id;
     const calSummary = (cal.summary ?? "").trim();
     if (!calId || skipContainer(calSummary) || ignoredClassNames.has(calSummary.toLowerCase())) {
-      continue;
+      return;
     }
 
     let pageToken = "";
@@ -446,7 +493,10 @@ export async function syncGoogleCalendarAndClassroom(
         }`,
         token
       );
-      if (!eventsRes.ok) break;
+      if (!eventsRes.ok) {
+        failed.add(calSummary || "a calendar");
+        break;
+      }
 
       const eventsData = (await eventsRes.json()) as {
         nextPageToken?: string;
@@ -482,7 +532,7 @@ export async function syncGoogleCalendarAndClassroom(
         });
       }
     } while (pageToken);
-  }
+  });
 
   // 2. Google Classroom coursework (undated items go to the "No date yet" list)
   const activeCourses = await googleList<{ id?: string; name?: string }>(
@@ -505,92 +555,89 @@ export async function syncGoogleCalendarAndClassroom(
     });
   };
 
-  if (activeCourses) {
-    // Not awaited: a slow save here shouldn't hold up the sync.
-    void saveClassroomClasses(
-      uid,
-      activeCourses.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
-    ).catch(() => {});
-    for (const gc of activeCourses) {
-      const gcId = gc.id;
-      const gcName = (gc.name ?? "").trim();
-      if (!gcId || ignoredClassIds.has(gcId) || skipContainer(gcName)) continue;
-
-      const posts = await fetchAnnouncements(gcId, token);
-      if (posts.status === "scope_missing") vaultNote = " Announcements need permission: sync again and allow it.";
-      if (posts.status === "error") vaultNote = " Some announcements couldn't load: sync again to retry.";
-      for (const post of posts.items) {
-        const clean = stripVisuals([post.text], post.title);
-        vaultDrafts.push({
-          title: post.title, text: clean.text, classId: null, courseName: gcName, topic: "announcements",
-          sourceType: "announcement", materialRole: suggestMaterialRole(post.title),
-          visualRefs: clean.visualRefs, schedule: extractSchedule(post.text), scope: "",
-          externalSourceId: `classroom-announcement:${gcId}:${post.id}`,
-        });
-        addPost(`gca_${post.id}`, post.title, gcName, post.updateTime);
-      }
-
-      const materials = await googleList<ClassMaterial>(
-        `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWorkMaterials?courseWorkMaterialStates=PUBLISHED`,
+  if (!activeCourses.ok) failed.add("Classroom");
+  // Not awaited: a slow save here shouldn't hold up the sync.
+  void saveClassroomClasses(
+    uid,
+    activeCourses.items.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
+  ).catch(() => {});
+  const wanted = activeCourses.items.flatMap((gc) => {
+    const gcId = gc.id;
+    const gcName = (gc.name ?? "").trim();
+    return !gcId || ignoredClassIds.has(gcId) || skipContainer(gcName) ? [] : [{ gcId, gcName }];
+  });
+  // Download a few classes at once, then handle them in order.
+  const loaded = await mapLimit(wanted, async ({ gcId, gcName }) => {
+    const base = `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}`;
+    const [posts, materials, work, turnedIn] = await Promise.all([
+      fetchAnnouncements(gcId, token, timedFetch),
+      googleList<ClassMaterial>(
+        `${base}/courseWorkMaterials?courseWorkMaterialStates=PUBLISHED`,
         "courseWorkMaterial",
         token
-      );
-      if (!materials) materialNote = " Class materials couldn't load: sync again and allow access.";
-      for (const m of materials ?? []) {
-        const title = (m.title ?? "").trim();
-        if (!m.id || !title) continue;
-        addPost(`gcm_${m.id}`, title, gcName, m.creationTime);
-        if (matchesIgnoreWord(title, userKeywords) || isOld(m.creationTime)) continue;
-        const clean = stripVisuals([describeMaterial(m)], title);
-        vaultDrafts.push({
-          title, text: clean.text, classId: null, courseName: gcName, topic: "materials",
-          sourceType: isStudyGuide(title) ? "guide" : "notes",
-          materialRole: suggestMaterialRole(title), visualRefs: clean.visualRefs,
-          schedule: null, scope: "", externalSourceId: `classroom-material:${gcId}:${m.id}`,
-        });
-      }
+      ),
+      googleList<CourseWork>(`${base}/courseWork?courseWorkStates=PUBLISHED`, "courseWork", token),
+      fetchTurnedInIds(gcId, token),
+    ]);
+    return { gcId, gcName, posts, materials, work, turnedIn };
+  });
 
-      const items = await googleList<{
-        id?: string;
-        title?: string;
-        creationTime?: string;
-        dueDate?: { year?: number; month?: number; day?: number };
-      }>(
-        `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWork?courseWorkStates=PUBLISHED`,
-        "courseWork",
-        token
-      );
-      if (!items) continue;
-      if (items.length === 0) continue;
+  for (const { gcId, gcName, posts, materials, work, turnedIn } of loaded) {
+    if (posts.status === "scope_missing") vaultNote = " Announcements need permission: sync again and allow it.";
+    if (posts.status === "error") vaultNote = " Some announcements couldn't load: sync again to retry.";
+    for (const post of posts.items) {
+      const clean = stripVisuals([post.text], post.title);
+      vaultDrafts.push({
+        title: post.title, text: clean.text, classId: null, courseName: gcName, topic: "announcements",
+        sourceType: "announcement", materialRole: suggestMaterialRole(post.title),
+        visualRefs: clean.visualRefs, schedule: extractSchedule(post.text), scope: "",
+        externalSourceId: `classroom-announcement:${gcId}:${post.id}`,
+      });
+      addPost(`gca_${post.id}`, post.title, gcName, post.updateTime);
+    }
 
-      const turnedIn = await fetchTurnedInIds(gcId, token);
+    if (!materials.ok) materialNote = " Class materials couldn't load: sync again and allow access.";
+    if (!work.ok || !turnedIn.ok || posts.status === "error") failed.add(gcName || "a class");
 
-      for (const cw of items) {
-        const cwTitle = (cw.title ?? "").trim();
-        // Teachers' coursework is real work: only the person's own words skip it.
-        if (!cwTitle || matchesIgnoreWord(cwTitle, userKeywords)) continue;
-        if (cw.id && turnedIn.has(cw.id)) continue; // already handed in
+    for (const m of materials.items) {
+      const title = (m.title ?? "").trim();
+      if (!m.id || !title) continue;
+      addPost(`gcm_${m.id}`, title, gcName, m.creationTime);
+      if (matchesIgnoreWord(title, userKeywords) || isOld(m.creationTime)) continue;
+      const clean = stripVisuals([describeMaterial(m)], title);
+      vaultDrafts.push({
+        title, text: clean.text, classId: null, courseName: gcName, topic: "materials",
+        sourceType: isStudyGuide(title) ? "guide" : "notes",
+        materialRole: suggestMaterialRole(title), visualRefs: clean.visualRefs,
+        schedule: null, scope: "", externalSourceId: `classroom-material:${gcId}:${m.id}`,
+      });
+    }
 
-        const cwEventId = cw.id ? `gcw_${cw.id}` : undefined;
-        if (cwEventId && ignoredIds.has(cwEventId)) continue;
-        const hasDate = Boolean(cw.dueDate?.year && cw.dueDate?.month && cw.dueDate?.day);
-        const dueDate = hasDate
-          ? `${cw.dueDate!.year}-${String(cw.dueDate!.month).padStart(2, "0")}-${String(
-              cw.dueDate!.day
-            ).padStart(2, "0")}`
-          : "";
+    for (const cw of work.items) {
+      const cwTitle = (cw.title ?? "").trim();
+      // Teachers' coursework is real work: only the person's own words skip it.
+      if (!cwTitle || matchesIgnoreWord(cwTitle, userKeywords)) continue;
+      if (cw.id && turnedIn.ids.has(cw.id)) continue; // already handed in
 
-        const ageDays = cw.creationTime
-          ? (Date.now() - new Date(cw.creationTime).getTime()) / 86_400_000
-          : 0;
-        courseworkItems.push({
-          eventId: cwEventId,
-          title: cwTitle,
-          dueDate,
-          courseName: gcName,
-          skipped: hasDate ? dueDate < today : ageDays > UNDATED_MAX_AGE_DAYS,
-        });
-      }
+      const cwEventId = cw.id ? `gcw_${cw.id}` : undefined;
+      if (cwEventId && ignoredIds.has(cwEventId)) continue;
+      const hasDate = Boolean(cw.dueDate?.year && cw.dueDate?.month && cw.dueDate?.day);
+      const dueDate = hasDate
+        ? `${cw.dueDate!.year}-${String(cw.dueDate!.month).padStart(2, "0")}-${String(
+            cw.dueDate!.day
+          ).padStart(2, "0")}`
+        : "";
+
+      const ageDays = cw.creationTime
+        ? (Date.now() - new Date(cw.creationTime).getTime()) / 86_400_000
+        : 0;
+      courseworkItems.push({
+        eventId: cwEventId,
+        title: cwTitle,
+        dueDate,
+        courseName: gcName,
+        skipped: hasDate ? dueDate < today : ageDays > UNDATED_MAX_AGE_DAYS,
+      });
     }
   }
 
@@ -651,6 +698,7 @@ export async function syncGoogleCalendarAndClassroom(
 
   return {
     vaultNote: vaultNote + materialNote,
+    failedSources: Array.from(failed),
     ...state,
     importedCount,
     tbdImportedCount,
@@ -677,6 +725,10 @@ export function describeSyncResult(result: GoogleSyncResult): string {
   }
   if (lines.length > 0) lines.push("Your plan is updated.");
   if (result.picks.length > 0) lines.push("Some calendar events need your pick below.");
+  const failed = result.failedSources ?? [];
+  if (failed.length > 0) {
+    lines.unshift(`Sync incomplete: ${failed.join(", ")} didn't load. Tap Sync again.`);
+  }
   const summary = lines.length > 0 ? lines.join(" ") : "Already up to date.";
   return summary + (result.vaultNote ?? "");
 }

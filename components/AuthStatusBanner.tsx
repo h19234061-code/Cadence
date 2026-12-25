@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { LogIn } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
+import { WriteStatusNotice } from "@/components/WriteStatusNotice";
 
 export function AuthStatusBanner() {
   const { user, loading, authError, isConfigured, signIn } = useAuth();
@@ -11,7 +12,7 @@ export function AuthStatusBanner() {
   if (loading) return null;
 
   // Signed in with no problems: stay out of the way.
-  if (user && !authError) return null;
+  if (user && !authError) return <WriteStatusNotice />;
 
   // Signed in, but something went wrong.
   if (user && authError) {

@@ -1,6 +1,7 @@
 import { collection, doc, getDoc, getDocs, writeBatch, type Firestore } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { friendlyError } from "@/lib/friendlyError";
+import { settleWrite } from "@/lib/settleWrite";
 import { checkBacklog } from "./backlog";
 import { planSave } from "./dedup";
 import { nextDrillStreak } from "./spacing";
@@ -96,7 +97,7 @@ export function saveVaultItems(
         batch.set(fileRef(f, uid, entry), file);
         batch.set(doc(indexCol(f, uid), entry.fileId), entry);
       }
-      await batch.commit();
+      await settleWrite(batch.commit());
     }
     return { ...counts, blockedByBacklog };
   });
@@ -116,7 +117,7 @@ export function moveToClass(uid: string, fileId: string, classId: string): Promi
     setParents(batch, f, uid, next);
     batch.set(fileRef(f, uid, next), { ...(file.data() as VaultFile), classId, updatedAt: new Date().toISOString() });
     batch.set(doc(indexCol(f, uid), fileId), next);
-    await batch.commit();
+    await settleWrite(batch.commit());
   });
 }
 
@@ -125,7 +126,7 @@ export function deleteFile(uid: string, file: VaultFile): Promise<Result<void>> 
     const batch = writeBatch(f);
     batch.delete(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }));
     batch.delete(doc(indexCol(f, uid), file.id));
-    await batch.commit();
+    await settleWrite(batch.commit());
   });
 }
 
@@ -151,6 +152,6 @@ export function recordDrill(uid: string, files: VaultFile[], confidenceScore: nu
         unassistedCheckRequired: flagged,
       });
     }
-    await batch.commit();
+    await settleWrite(batch.commit());
   });
 }

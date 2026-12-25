@@ -195,6 +195,7 @@ export default function DeadlinesPage() {
       });
       setDeadlines((prev) => prev.map((d) => (d.id === deadline.id ? res.deadline : d)));
       setTasks(res.tasks);
+      setWarnings(res.warnings);
       setStatusBanner(
         `Set "${res.deadline.title}" for ${newDueDate} and built your study plan.`
       );
@@ -368,6 +369,7 @@ export default function DeadlinesPage() {
       }
       setDeadlines((prev) => [...prev, created.deadline]);
       setTasks(created.tasks);
+      setWarnings(created.warnings);
       setStatusBanner(
         payload.isTbd
           ? `Added "${created.deadline.title}" to your no-date list.`

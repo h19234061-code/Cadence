@@ -1,5 +1,6 @@
 import { doc, writeBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { settleWrite } from "@/lib/settleWrite";
 import type {
   DeadlineRecord,
   StudyTaskRecord,
@@ -166,5 +167,5 @@ export async function applyAutoColdReviewChanges(
       review as unknown as { [field: string]: unknown }
     );
   }
-  await batch.commit();
+  await settleWrite(batch.commit());
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesIgnoreWord, shouldSkipName } from "@/lib/classify";
 import type { DeadlineRecord, StudyTaskRecord } from "@/lib/firestore";
-import { syncGoogleCalendarAndClassroom } from "@/lib/googleSync";
+import { describeSyncResult, syncGoogleCalendarAndClassroom } from "@/lib/googleSync";
 import { buildScheduleForDeadlines } from "@/lib/scheduler";
 
 const mocks = vi.hoisted(() => ({
@@ -212,5 +212,18 @@ describe("study guides and the Vault", () => {
     const drafts = mocks.vault.mock.calls[0][1] as Array<{ title: string; classId: string }>;
     expect(drafts).toHaveLength(3);
     expect(drafts.every((d) => d.classId === result.courses[0].id)).toBe(true);
+  });
+});
+
+describe("sync failures", () => {
+  it("says the sync is incomplete instead of up to date", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
+      throw new Error("offline");
+    });
+    const result = await run();
+    expect(result.failedSources).toContain("Classroom");
+    expect(describeSyncResult(result)).toContain("Sync incomplete");
+    expect(describeSyncResult(result)).not.toContain("Already up to date");
   });
 });

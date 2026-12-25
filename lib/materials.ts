@@ -11,6 +11,7 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { settleWrite } from "@/lib/settleWrite";
 
 /**
  * Study material (slides, PDFs, photos, notes) saved for a class and optionally attached to
@@ -195,7 +196,7 @@ export async function saveFileMaterial(params: {
       data: chunks[index],
     });
   });
-  await batch.commit();
+  await settleWrite(batch.commit());
   return record;
 }
 
@@ -242,7 +243,7 @@ export async function saveNoteMaterial(params: {
   void _ignored;
   const batch = writeBatch(firestore);
   batch.set(ref, stored);
-  await batch.commit();
+  await settleWrite(batch.commit());
   return record;
 }
 
@@ -252,10 +253,10 @@ export async function attachMaterialToItem(
   deadlineId: string
 ): Promise<void> {
   const firestore = requireDb();
-  await updateDoc(doc(firestore, "users", uid, "materials", materialId), {
+  await settleWrite(updateDoc(doc(firestore, "users", uid, "materials", materialId), {
     deadline_ids: arrayUnion(deadlineId),
     updated_at: new Date().toISOString(),
-  });
+  }));
 }
 
 export async function detachMaterialFromItem(
@@ -264,10 +265,10 @@ export async function detachMaterialFromItem(
   deadlineId: string
 ): Promise<void> {
   const firestore = requireDb();
-  await updateDoc(doc(firestore, "users", uid, "materials", materialId), {
+  await settleWrite(updateDoc(doc(firestore, "users", uid, "materials", materialId), {
     deadline_ids: arrayRemove(deadlineId),
     updated_at: new Date().toISOString(),
-  });
+  }));
 }
 
 /** Deletes the material and every piece of its file. */
@@ -278,5 +279,5 @@ export async function deleteMaterial(uid: string, material: MaterialRecord): Pro
     batch.delete(doc(firestore, "users", uid, "materials", material.id, "chunks", chunkId));
   }
   batch.delete(doc(firestore, "users", uid, "materials", material.id));
-  await batch.commit();
+  await settleWrite(batch.commit());
 }

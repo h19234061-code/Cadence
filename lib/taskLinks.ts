@@ -13,7 +13,9 @@ export function tutorHrefForTask(task: StudyTaskRecord, courseName?: string): st
 
   return `/tutor?taskId=${encodeURIComponent(task.id)}&gem=${encodeURIComponent(
     task.recommended_gem
-  )}&mode=${mode}&stage=${encodeURIComponent(task.stage_name)}&prompt=${encodeURIComponent(
+  )}&mode=${mode}${
+    task.deadline_id ? `&deadlineId=${encodeURIComponent(task.deadline_id)}` : ""
+  }&stage=${encodeURIComponent(task.stage_name)}&prompt=${encodeURIComponent(
     prompt
   )}`;
 }

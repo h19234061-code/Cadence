@@ -1,5 +1,6 @@
 import { arrayRemove, arrayUnion, doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { settleWrite } from "@/lib/settleWrite";
 import type { StudyProfileId } from "@/lib/scheduler";
 
 /**
@@ -47,26 +48,26 @@ export async function fetchSyncPreferences(uid: string): Promise<SyncPreferences
 }
 
 export async function saveIgnoreKeywords(uid: string, keywords: string[]): Promise<void> {
-  await setDoc(prefsRef(uid), { ignore_keywords: keywords }, { merge: true });
+  await settleWrite(setDoc(prefsRef(uid), { ignore_keywords: keywords }, { merge: true }));
 }
 
 export async function saveClassroomClasses(uid: string, classes: ClassroomClass[]): Promise<void> {
-  await setDoc(prefsRef(uid), { classroom_classes: classes }, { merge: true });
+  await settleWrite(setDoc(prefsRef(uid), { classroom_classes: classes }, { merge: true }));
 }
 
 export async function setClassIgnored(uid: string, classId: string, ignored: boolean): Promise<void> {
   const change = ignored ? arrayUnion(classId) : arrayRemove(classId);
-  await setDoc(prefsRef(uid), { ignored_class_ids: change }, { merge: true });
+  await settleWrite(setDoc(prefsRef(uid), { ignored_class_ids: change }, { merge: true }));
 }
 
 export async function addIgnoredEventIds(uid: string, ids: string[]): Promise<void> {
   const clean = Array.from(new Set(ids.filter(Boolean)));
   if (clean.length === 0) return;
-  await setDoc(prefsRef(uid), { ignored_event_ids: arrayUnion(...clean) }, { merge: true });
+  await settleWrite(setDoc(prefsRef(uid), { ignored_event_ids: arrayUnion(...clean) }, { merge: true }));
 }
 
 export async function clearIgnoredEventIds(uid: string): Promise<void> {
-  await setDoc(prefsRef(uid), { ignored_event_ids: [] }, { merge: true });
+  await settleWrite(setDoc(prefsRef(uid), { ignored_event_ids: [] }, { merge: true }));
 }
 
 /**
@@ -98,5 +99,5 @@ export async function fetchStudyProfileId(uid: string): Promise<StudyProfileId |
 }
 
 export async function saveStudyProfileId(uid: string, id: StudyProfileId): Promise<void> {
-  await setDoc(profileRef(uid), { profile: id }, { merge: true });
+  await settleWrite(setDoc(profileRef(uid), { profile: id }, { merge: true }));
 }
