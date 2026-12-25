@@ -1,4 +1,4 @@
-import { arrayUnion, doc, getDoc, setDoc } from "firebase/firestore";
+import { arrayRemove, arrayUnion, doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import type { StudyProfileId } from "@/lib/scheduler";
 
@@ -6,12 +6,25 @@ import type { StudyProfileId } from "@/lib/scheduler";
  * Sync preferences live in one small document: users/{uid}/settings/sync_preferences.
  * It is a new, separate document, so none of your existing data changes.
  */
+export interface ClassroomClass {
+  id: string;
+  name: string;
+}
+
 export interface SyncPreferences {
+  /** Active Classroom classes seen by the last sync, so Settings can list them. */
+  classroom_classes: ClassroomClass[];
+  ignored_class_ids: string[];
   ignore_keywords: string[];
   ignored_event_ids: string[];
 }
 
-const EMPTY: SyncPreferences = { ignore_keywords: [], ignored_event_ids: [] };
+const EMPTY: SyncPreferences = {
+  classroom_classes: [],
+  ignored_class_ids: [],
+  ignore_keywords: [],
+  ignored_event_ids: [],
+};
 
 function prefsRef(uid: string) {
   if (!db) {
@@ -26,6 +39,8 @@ export async function fetchSyncPreferences(uid: string): Promise<SyncPreferences
   if (!snap.exists()) return EMPTY;
   const data = snap.data() as Partial<SyncPreferences>;
   return {
+    classroom_classes: Array.isArray(data.classroom_classes) ? data.classroom_classes : [],
+    ignored_class_ids: Array.isArray(data.ignored_class_ids) ? data.ignored_class_ids : [],
     ignore_keywords: Array.isArray(data.ignore_keywords) ? data.ignore_keywords : [],
     ignored_event_ids: Array.isArray(data.ignored_event_ids) ? data.ignored_event_ids : [],
   };
@@ -33,6 +48,15 @@ export async function fetchSyncPreferences(uid: string): Promise<SyncPreferences
 
 export async function saveIgnoreKeywords(uid: string, keywords: string[]): Promise<void> {
   await setDoc(prefsRef(uid), { ignore_keywords: keywords }, { merge: true });
+}
+
+export async function saveClassroomClasses(uid: string, classes: ClassroomClass[]): Promise<void> {
+  await setDoc(prefsRef(uid), { classroom_classes: classes }, { merge: true });
+}
+
+export async function setClassIgnored(uid: string, classId: string, ignored: boolean): Promise<void> {
+  const change = ignored ? arrayUnion(classId) : arrayRemove(classId);
+  await setDoc(prefsRef(uid), { ignored_class_ids: change }, { merge: true });
 }
 
 export async function addIgnoredEventIds(uid: string, ids: string[]): Promise<void> {

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   save: vi.fn(),
   words: [] as string[],
+  offClasses: [] as string[],
   snap: { courses: [] as unknown[], deadlines: [] as unknown[], tasks: [] as unknown[] },
 }));
 
@@ -21,7 +22,11 @@ vi.mock("@/lib/firestore", () => ({
   fetchDashboardSnapshot: async () => mocks.snap,
 }));
 vi.mock("@/lib/settings", () => ({
-  fetchSyncPreferences: async () => ({ ignore_keywords: mocks.words, ignored_event_ids: [] }),
+  fetchSyncPreferences: async () => ({
+    ignore_keywords: mocks.words, ignored_event_ids: [],
+    ignored_class_ids: mocks.offClasses, classroom_classes: [{ id: "g1", name: "History" }],
+  }),
+  saveClassroomClasses: async () => {},
 }));
 vi.mock("@/features/vault/announcements", () => ({
   fetchAnnouncements: async () => ({ status: "ok", items: [] }),
@@ -73,6 +78,7 @@ const exam = (due: string, googleDue?: string): DeadlineRecord => ({
 
 beforeEach(() => {
   mocks.words = [];
+  mocks.offClasses = [];
   mocks.create.mockReset().mockImplementation(async (p) => ({
     deadline: { id: p.googleEventId, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
     tasks: p.existingTasks,
@@ -175,6 +181,17 @@ describe("class materials", () => {
 
     mocks.create.mockClear();
     await run(first.deadlines);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("switched-off classes", () => {
+  it("imports nothing from a class that is switched off", async () => {
+    mocks.offClasses = ["g1"];
+    google([], [work("1", "History essay")], [
+      { id: "2", title: "Study Guide", creationTime: new Date().toISOString() },
+    ]);
+    await run();
     expect(mocks.create).not.toHaveBeenCalled();
   });
 });

@@ -28,6 +28,7 @@ import {
   fetchSyncPreferences,
   saveIgnoreKeywords,
   saveStudyProfileId,
+  setClassIgnored,
   type SyncPreferences,
 } from "@/lib/settings";
 
@@ -129,10 +130,7 @@ export default function SettingsPage() {
     try {
       const keywords = parseKeywords(keywordText);
       await saveIgnoreKeywords(user.uid, keywords);
-      setPrefs((prev) => ({
-        ignore_keywords: keywords,
-        ignored_event_ids: prev?.ignored_event_ids ?? [],
-      }));
+      setPrefs((prev) => (prev ? { ...prev, ignore_keywords: keywords } : prev));
       setKeywordText(keywords.join("\n"));
       setMessage("Saved. The next sync will skip anything with those words.");
     } catch (err) {
@@ -182,6 +180,30 @@ export default function SettingsPage() {
     }
   };
 
+  const handleToggleClass = async (classId: string, ignored: boolean) => {
+    if (!user) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await setClassIgnored(user.uid, classId, ignored);
+      setPrefs((prev) =>
+        prev
+          ? {
+              ...prev,
+              ignored_class_ids: ignored
+                ? [...prev.ignored_class_ids, classId]
+                : prev.ignored_class_ids.filter((id) => id !== classId),
+            }
+          : prev
+      );
+    } catch (err) {
+      setError(friendlyError(err, "Couldn't save that. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleClearIgnored = async () => {
     if (!user) return;
     setSaving(true);
@@ -189,10 +211,7 @@ export default function SettingsPage() {
     setMessage(null);
     try {
       await clearIgnoredEventIds(user.uid);
-      setPrefs((prev) => ({
-        ignore_keywords: prev?.ignore_keywords ?? [],
-        ignored_event_ids: [],
-      }));
+      setPrefs((prev) => (prev ? { ...prev, ignored_event_ids: [] } : prev));
       setMessage("Cleared. Sync can bring those items back now.");
     } catch (err) {
       setError(friendlyError(err, "Couldn't clear that. Please try again."));
@@ -420,6 +439,34 @@ export default function SettingsPage() {
               >
                 {saving ? "Saving..." : "Save"}
               </button>
+
+              <div className="mt-5 border-t border-[#27272A] pt-4">
+                <h3 className="text-xs font-medium text-zinc-200">Classroom classes</h3>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Untick a class and Sync skips its assignments, materials and announcements.
+                  Items already imported stay until you delete them.
+                </p>
+                {prefs?.classroom_classes.length ? (
+                  <ul className="mt-2">
+                    {prefs.classroom_classes.map((c) => (
+                      <li key={c.id}>
+                        <label className="flex items-center gap-2 py-1.5 text-xs text-zinc-200">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-zinc-100"
+                            checked={!prefs.ignored_class_ids.includes(c.id)}
+                            disabled={saving}
+                            onChange={(e) => void handleToggleClass(c.id, !e.target.checked)}
+                          />
+                          {c.name}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-xs text-zinc-400">Sync once to list your classes here.</p>
+                )}
+              </div>
 
               <div className="mt-5 border-t border-[#27272A] pt-4">
                 <p className="text-xs text-zinc-400">

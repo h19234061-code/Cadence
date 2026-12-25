@@ -20,7 +20,7 @@ import {
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
 import { rescheduleDeadline, toCalendarDate, type StudyProfile } from "@/lib/scheduler";
-import { fetchSyncPreferences } from "@/lib/settings";
+import { fetchSyncPreferences, saveClassroomClasses } from "@/lib/settings";
 import { fetchAnnouncements } from "@/features/vault/announcements";
 import { extractSchedule } from "@/features/vault/dates";
 import { saveVaultItems } from "@/features/vault/repository";
@@ -346,10 +346,19 @@ export async function syncGoogleCalendarAndClassroom(
   // The person's own "skip these" words and the items they deleted before.
   let userKeywords: string[] = [];
   let ignoredIds = new Set<string>();
+  let ignoredClassIds = new Set<string>();
+  // Classroom gives each class its own calendar with the same name.
+  let ignoredClassNames = new Set<string>();
   try {
     const prefs = await fetchSyncPreferences(uid);
     userKeywords = prefs.ignore_keywords.map((word) => word.toLowerCase());
     ignoredIds = new Set(prefs.ignored_event_ids);
+    ignoredClassIds = new Set(prefs.ignored_class_ids);
+    ignoredClassNames = new Set(
+      (prefs.classroom_classes ?? [])
+        .filter((c) => ignoredClassIds.has(c.id))
+        .map((c) => c.name.toLowerCase())
+    );
   } catch {
     // Without preferences the sync still runs with the default filters.
   }
@@ -379,7 +388,9 @@ export async function syncGoogleCalendarAndClassroom(
   for (const cal of calendars) {
     const calId = cal.id;
     const calSummary = (cal.summary ?? "").trim();
-    if (!calId || skipContainer(calSummary)) continue;
+    if (!calId || skipContainer(calSummary) || ignoredClassNames.has(calSummary.toLowerCase())) {
+      continue;
+    }
 
     let pageToken = "";
     do {
@@ -452,10 +463,15 @@ export async function syncGoogleCalendarAndClassroom(
   };
 
   if (activeCourses) {
+    // Not awaited: a slow save here shouldn't hold up the sync.
+    void saveClassroomClasses(
+      uid,
+      activeCourses.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
+    ).catch(() => {});
     for (const gc of activeCourses) {
       const gcId = gc.id;
       const gcName = (gc.name ?? "").trim();
-      if (!gcId || skipContainer(gcName)) continue;
+      if (!gcId || ignoredClassIds.has(gcId) || skipContainer(gcName)) continue;
 
       const posts = await fetchAnnouncements(gcId, token);
       if (posts.status === "scope_missing") vaultNote = " Announcements need permission: sync again and allow it.";
