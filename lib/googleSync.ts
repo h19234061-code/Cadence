@@ -14,6 +14,7 @@ import {
   looksAcademic,
   matchesIgnoreWord,
   mentionsOldSchoolYear,
+  pickSubjectGem,
   shouldSkipName,
 } from "@/lib/classify";
 import { pickCourseColor } from "@/lib/courseColors";
@@ -85,6 +86,8 @@ interface Candidate {
   dueDate: string;
   courseName: string;
   skipped: boolean;
+  /** A Classroom material or announcement: planned like an assignment, whatever its title says. */
+  isPost?: boolean;
 }
 
 type PlanState = Pick<GoogleSyncInput, "courses" | "deadlines" | "tasks">;
@@ -92,13 +95,15 @@ type PlanContext = Pick<GoogleSyncInput, "uid" | "today" | "weaknessLogs" | "pro
 
 function findExisting(
   deadlines: DeadlineRecord[],
-  item: { eventId?: string; title: string; dueDate: string }
+  item: { eventId?: string; title: string; dueDate: string; isPost?: boolean }
 ): DeadlineRecord | undefined {
   const lower = item.title.toLowerCase();
   return deadlines.find(
     (d) =>
       (item.eventId && d.google_event_id === item.eventId) ||
-      (d.title.toLowerCase() === lower &&
+      // Two classes can each post a "Study Guide", so Classroom posts are told apart by ID.
+      (!(item.isPost && /^gc[wma]_/.test(d.google_event_id ?? "")) &&
+        d.title.toLowerCase() === lower &&
         ((d.due_date || "") === item.dueDate || d.google_due_date === item.dueDate))
   );
 }
@@ -109,10 +114,12 @@ async function addDeadline(
   state: PlanState,
   item: Omit<Candidate, "skipped">
 ): Promise<void> {
-  const { type, recommendedGem } = classifyTitle(
-    item.title.toLowerCase(),
-    item.courseName.toLowerCase()
-  );
+  const classified = classifyTitle(item.title.toLowerCase(), item.courseName.toLowerCase());
+  const type = item.isPost ? "ASSIGNMENT" : classified.type;
+  const recommendedGem = item.isPost
+    ? (pickSubjectGem(`${item.title} ${item.courseName}`.toLowerCase()) ??
+      "Project & Assignment Architect")
+    : classified.recommendedGem;
   const cleanName = item.courseName.split(" - ")[0].trim() || "Google Classroom";
   let course = state.courses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
   const isNewCourse = !course;
@@ -362,6 +369,7 @@ export async function syncGoogleCalendarAndClassroom(
 
   const vaultDrafts: VaultDraft[] = [];
   let vaultNote = "";
+  let materialNote = "";
   const calendarItems: Candidate[] = [];
   const courseworkItems: Candidate[] = [];
   const skipContainer = (name: string) =>
@@ -429,6 +437,20 @@ export async function syncGoogleCalendarAndClassroom(
     "courses",
     token
   );
+  // Materials and exam announcements have no due date; they're planned from their post date.
+  const addPost = (eventId: string, title: string, courseName: string, postedAt?: string) => {
+    if (!title || matchesIgnoreWord(title, userKeywords) || ignoredIds.has(eventId)) return;
+    const ageDays = postedAt ? (Date.now() - new Date(postedAt).getTime()) / 86_400_000 : 0;
+    courseworkItems.push({
+      eventId,
+      title,
+      dueDate: "",
+      courseName,
+      skipped: ageDays > UNDATED_MAX_AGE_DAYS,
+      isPost: true,
+    });
+  };
+
   if (activeCourses) {
     for (const gc of activeCourses) {
       const gcId = gc.id;
@@ -448,6 +470,17 @@ export async function syncGoogleCalendarAndClassroom(
           visualRefs: clean.visualRefs, schedule: extractSchedule(post.text), scope: "",
           externalSourceId: `classroom-announcement:${gcId}:${post.id}`,
         });
+        addPost(`gca_${post.id}`, post.title, gcName, post.updateTime);
+      }
+
+      const materials = await googleList<{ id?: string; title?: string; creationTime?: string }>(
+        `${CLASSROOM_API_BASE}/courses/${encodeURIComponent(gcId)}/courseWorkMaterials?courseWorkMaterialStates=PUBLISHED`,
+        "courseWorkMaterial",
+        token
+      );
+      if (!materials) materialNote = " Class materials couldn't load: sync again and allow access.";
+      for (const m of materials ?? []) {
+        if (m.id) addPost(`gcm_${m.id}`, (m.title ?? "").trim(), gcName, m.creationTime);
       }
 
       const items = await googleList<{
@@ -543,7 +576,7 @@ export async function syncGoogleCalendarAndClassroom(
   }
 
   return {
-    vaultNote,
+    vaultNote: vaultNote + materialNote,
     ...state,
     importedCount,
     tbdImportedCount,

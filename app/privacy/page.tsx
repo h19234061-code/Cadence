@@ -7,7 +7,7 @@ export const metadata = {
 const sections = [
   {
     title: "What Cadence reads from Google",
-    body: "When you tap Sync, Cadence reads your upcoming Google Calendar events (up to about six months ahead), plus your Google Classroom classes, assignments and announcements (relevant ones are saved to your Vault). It can only read them. It never changes, creates, or deletes anything in your Google account, and it only looks when you tap Sync.",
+    body: "When you tap Sync, Cadence reads your upcoming Google Calendar events (up to about six months ahead), plus your Google Classroom classes, assignments, class materials and announcements (exam-related announcements are saved to your Vault). It can only read them. It never changes, creates, or deletes anything in your Google account, and it only looks when you tap Sync.",
   },
   {
     title: "What Cadence stores",

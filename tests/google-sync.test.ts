@@ -34,11 +34,14 @@ const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDate
 interface FakeEvent { recurringEventId?: string; id: string; summary: string; start: { date: string } }
 interface FakeWork { id: string; title: string; dueDate: { year: number; month: number; day: number } }
 
-function google(events: FakeEvent[], work: FakeWork[] = []) {
+interface FakeMaterial { id: string; title: string; creationTime: string }
+
+function google(events: FakeEvent[], work: FakeWork[] = [], materials: FakeMaterial[] = []) {
   vi.stubGlobal("fetch", async (url: string) => {
     const body = url.includes("calendarList") ? { items: [{ id: "c", summary: "School" }] }
       : url.includes("/events") ? { items: events }
       : url.includes("studentSubmissions") ? {}
+      : url.includes("/courseWorkMaterials") ? { courseWorkMaterial: materials }
       : url.includes("/courseWork") ? { courseWork: work }
       : { courses: [{ id: "g1", name: "History" }] };
     return new Response(JSON.stringify(body));
@@ -148,5 +151,30 @@ describe("moved dates", () => {
     const result = await run([exam(inDays(14), inDays(10))]);
     expect(result.deadlines[0].due_date).toBe(inDays(14));
     expect(mocks.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("class materials", () => {
+  const material = (id: string, title: string, daysAgo = 1): FakeMaterial => ({
+    id, title, creationTime: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+  });
+
+  it("imports a study guide as an undated assignment, even with no coursework", async () => {
+    google([], [], [material("1", "Math Midterm Study Guide")]);
+    const result = await run();
+    expect(result.tbdImportedCount).toBe(1);
+    expect(mocks.create.mock.calls[0][0]).toMatchObject({
+      deadlineType: "ASSIGNMENT", isTbd: true, googleEventId: "gcm_1",
+    });
+  });
+
+  it("keeps same-named materials apart and skips old or already imported ones", async () => {
+    google([], [], [material("1", "Study Guide"), material("2", "Study Guide"), material("3", "Notes", 120)]);
+    const first = await run();
+    expect(first.deadlines.map((d) => d.google_event_id)).toEqual(["gcm_1", "gcm_2"]);
+
+    mocks.create.mockClear();
+    await run(first.deadlines);
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 });

@@ -66,6 +66,7 @@ syncProvider.addScope("https://www.googleapis.com/auth/calendar.readonly");
 syncProvider.addScope("https://www.googleapis.com/auth/classroom.courses.readonly");
 syncProvider.addScope("https://www.googleapis.com/auth/classroom.coursework.me.readonly");
 syncProvider.addScope("https://www.googleapis.com/auth/classroom.announcements.readonly");
+syncProvider.addScope("https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly");
 
 type TokenResponseCarrier = { _tokenResponse?: { oauthAccessToken?: string } };
 
