@@ -26,6 +26,7 @@ import { tutorHrefForTask } from "@/lib/taskLinks";
 import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { CalendarPicks } from "@/components/CalendarPicks";
+import { TurnedInNotice } from "@/components/TurnedInNotice";
 import { ColdReviewSection } from "@/components/dashboard/ColdReviewSection";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { EveningMissionsSection } from "@/components/dashboard/EveningMissionsSection";
@@ -87,6 +88,7 @@ export default function DailyDashboardPage() {
   const profile = getStudyProfile(profileId);
 
   const [calendarPicks, setCalendarPicks] = useState<CalendarPick[]>([]);
+  const [turnedIn, setTurnedIn] = useState<DeadlineRecord[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
@@ -453,15 +455,16 @@ export default function DailyDashboardPage() {
     setErrorBanner(null);
 
     try {
+      const latest = await fetchDashboardSnapshot(user.uid);
       const now = new Date().toISOString();
       const existingCourse = payload.courseId
-        ? courses.find((c) => c.id === payload.courseId)
+        ? latest.courses.find((c) => c.id === payload.courseId)
         : undefined;
 
       const course: CourseRecord = existingCourse ?? {
         id: `course_${Date.now()}`,
         name: payload.courseName,
-        color: pickCourseColor(courses.length),
+        color: pickCourseColor(latest.courses.length),
         active_school_year: currentSchoolYear(),
         recommended_gem: payload.recommendedGem,
         created_at: now,
@@ -476,18 +479,16 @@ export default function DailyDashboardPage() {
         deadlineType: payload.type,
         dueDate: payload.dueDate,
         recommendedGem: payload.recommendedGem,
-        existingDeadlines: deadlines,
-        existingTasks: tasks,
-        weaknessLogs,
+        existingDeadlines: latest.deadlines,
+        existingTasks: latest.tasks,
+        weaknessLogs: latest.weaknessLogs,
         today,
         profile,
       });
 
-      if (!existingCourse) {
-        setCourses((prev) => [...prev, course]);
-      }
-      setDeadlines((prev) =>
-        [...prev, created.deadline].sort((a, b) =>
+      setCourses(existingCourse ? latest.courses : [...latest.courses, course]);
+      setDeadlines(
+        [...latest.deadlines, created.deadline].sort((a, b) =>
           a.due_date.localeCompare(b.due_date)
         )
       );
@@ -609,6 +610,8 @@ export default function DailyDashboardPage() {
       setTasks(result.tasks);
       markSynced(user.uid);
       setCalendarPicks(result.picks);
+      setTurnedIn(result.turnedIn ?? []);
+      setWarnings(result.warnings ?? []);
       setStatusBanner(describeSyncResult(result));
       void result.studyGuides?.then((note) => {
         if (note) setStatusBanner((banner) => `${banner ?? ""}${note}`);
@@ -760,6 +763,15 @@ export default function DailyDashboardPage() {
             </p>
           ))}
         </div>
+      ) : null}
+
+      {user ? (
+        <TurnedInNotice
+          uid={user.uid}
+          items={turnedIn}
+          onDone={(_, next) => setTasks(next)}
+          onError={setErrorBanner}
+        />
       ) : null}
 
       {user ? <UnscheduledPanel tasks={tasks} deadlines={deadlines} today={today} /> : null}

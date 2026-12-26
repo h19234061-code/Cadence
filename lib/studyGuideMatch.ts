@@ -145,6 +145,14 @@ async function readMaterial(uid: string, material: MaterialRecord): Promise<Cont
 }
 
 const TEST_TYPES = new Set(["QUIZ", "EXAM", "FINAL"]);
+
+/** A posted guide counts for its own entry and for the test you picked for it. */
+export function guideDeadlineIds(deadlines: DeadlineRecord[], postId: string): string[] {
+  const ids = deadlines
+    .filter((d) => d.google_event_id === postId)
+    .flatMap((d) => [d.id, ...(d.covers_deadline_id ? [d.covers_deadline_id] : [])]);
+  return [...new Set(ids)].filter((id) => deadlines.some((d) => d.id === id));
+}
 const BATCH = 8;
 /** New items judged per sync, to stay inside a free Gemini quota. The rest wait for the next one. */
 const PER_SYNC = 48;
@@ -239,7 +247,7 @@ export async function matchStudyGuides(params: {
         ...uploaded.map((m) => ({ id: m.id, deadlineIds: m.deadline_ids, read: () => readMaterial(uid, m) })),
         ...posted.map((p) => ({
           id: p.postId,
-          deadlineIds: deadlines.filter((d) => d.google_event_id === p.postId).map((d) => d.id),
+          deadlineIds: guideDeadlineIds(deadlines, p.postId),
           read: async (): Promise<Content & { partial?: boolean }> => {
             const parts: string[] = [p.text];
             let inline: Content["inline"];

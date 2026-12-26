@@ -39,7 +39,13 @@ export function retrieveMaterials(
   const { primary, fallback } = PLAN[intent];
   let picked = scoped.filter((f) => f.materialRole === primary);
   const usedFallback = picked.length === 0 && fallback !== null;
+  let fallbackUsed = fallback;
   if (usedFallback) picked = scoped.filter((f) => f.materialRole === fallback);
+  // A practice test from notes is better than none.
+  if (picked.length === 0 && intent === "practice_test") {
+    fallbackUsed = "notes";
+    picked = scoped.filter((f) => f.materialRole === "notes" && f.sourceType !== "announcement");
+  }
 
   picked.sort((a, b) => a.topicSlug.localeCompare(b.topicSlug) || b.updatedAt.localeCompare(a.updatedAt));
   if (intent === "practice_test") picked = interleave(picked);
@@ -54,7 +60,7 @@ export function retrieveMaterials(
     files.length === 0
       ? "No matching material saved yet."
       : usedFallback
-        ? `No ${primary.replace("_", " ")} saved, so this uses ${fallback}.`
+        ? `No ${primary.replace("_", " ")} saved, so this uses ${fallbackUsed}.`
         : null;
 
   return {

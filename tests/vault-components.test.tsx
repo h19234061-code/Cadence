@@ -110,6 +110,7 @@ describe("ColdGateModal", () => {
     expect(body.material).toContain("d/dx x^2");
     expect(body.material).not.toContain("integral x dx");
 
+    for (const box of screen.getAllByRole("textbox")) fireEvent.change(box, { target: { value: "my answer" } });
     fireEvent.click(screen.getByRole("button", { name: "Show answers" }));
     fireEvent.click(screen.getByRole("button", { name: "Missed" }));
     fireEvent.click(screen.getByRole("button", { name: "Save score" }));
@@ -171,6 +172,7 @@ describe("ColdGateModal", () => {
     expect(screen.queryByRole("button", { name: "Show Original Visual" })).toBeNull();
 
     // Reveal answers and mark derivatives Got it (100%), integrals Missed (0%).
+    for (const box of screen.getAllByRole("textbox")) fireEvent.change(box, { target: { value: "my answer" } });
     fireEvent.click(screen.getByRole("button", { name: "Show answers" }));
     expect(screen.getByText("Topic: derivatives")).toBeTruthy();
     expect(screen.getByText("Topic: integrals")).toBeTruthy();

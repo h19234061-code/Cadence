@@ -25,6 +25,7 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
   const mixed = topicSlug === undefined;
   const intent = mixed ? "practice_test" : "revision";
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [answers, setAnswers] = useState<Record<number, string>>({});
   const [marks, setMarks] = useState<Record<number, boolean>>({});
   const [left, setLeft] = useState(SECONDS);
   const [submitted, setSubmitted] = useState(false);
@@ -32,6 +33,7 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const revealed = submitted || left === 0;
+  const answered = (i: number) => Boolean(answers[i]?.trim());
   const [skipped, setSkipped] = useState<string[]>([]);
   const available = [...new Set(files.filter((f) => f.classId === classId).map((f) => f.topicSlug))];
   const included = files.filter((f) => isDrillable(f) && !skipped.includes(f.topicSlug));
@@ -124,12 +126,12 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
             {questions.map((q, i) => (
               <div key={i} className="rounded-lg border border-[#27272A] bg-[#111114] p-3 text-sm">
                 <p>{q.question}</p>
-                <textarea aria-label={`Answer ${i + 1}`} readOnly={revealed} rows={3} className={`${FIELD} mt-2`} />
+                <textarea aria-label={`Answer ${i + 1}`} readOnly={revealed} value={answers[i] ?? ""} onChange={(e) => setAnswers({ ...answers, [i]: e.target.value })} rows={3} className={`${FIELD} mt-2`} />
                 {revealed && (
                   <div className="mt-2 space-y-2">
                     {mixed && <p className="text-xs text-zinc-500">Topic: {q.topic}</p>}
                     <p className="text-zinc-400">{q.answer}</p>
-                    <button type="button" onClick={() => setMarks({ ...marks, [i]: true })} className={pill(marks[i] === true)}>Got it</button>{" "}
+                    <button type="button" disabled={!answered(i)} onClick={() => setMarks({ ...marks, [i]: true })} className={`${pill(marks[i] === true)} disabled:opacity-40`}>Got it</button>{" "}
                     <button type="button" onClick={() => setMarks({ ...marks, [i]: false })} className={pill(marks[i] === false)}>Missed</button>
                   </div>
                 )}
@@ -146,7 +148,10 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
               </details>
             ))}
             {!revealed ? (
-              <button type="button" onClick={() => setSubmitted(true)} className={pill(true)}>Show answers</button>
+              <>
+                <p className="text-xs text-zinc-500">Answer every question to see the solutions. If you don&apos;t know one, say so and mark it Missed.</p>
+                <button type="button" disabled={!questions.every((_, i) => answered(i))} onClick={() => setSubmitted(true)} className={`${pill(true)} disabled:opacity-40`}>Show answers</button>
+              </>
             ) : (
               <button type="button" disabled={busy || Object.keys(marks).length < questions.length} onClick={() => void finish()} className={`${pill(true)} disabled:opacity-40`}>Save score</button>
             )}

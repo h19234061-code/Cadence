@@ -36,6 +36,8 @@ export interface CourseRecord {
 }
 
 export interface DeadlineRecord extends DeadlineInput {
+  /** For a posted study guide's own entry: the test it covers. */
+  covers_deadline_id?: string | null;
   recommended_gem: GemName;
   is_tbd?: boolean;
   google_event_id?: string;
@@ -182,6 +184,12 @@ export async function fetchDashboardSnapshot(uid: string): Promise<DashboardSnap
   });
 
   return { courses, deadlines, tasks, weaknessLogs };
+}
+
+/** Records which test a posted study guide covers. An empty value clears it. */
+export async function setGuideExam(uid: string, guideDeadlineId: string, examId: string): Promise<void> {
+  const ref = doc(requireDb(), "users", uid, "deadlines", guideDeadlineId);
+  await settleWrite(updateDoc(ref, { covers_deadline_id: examId || null, updated_at: new Date().toISOString() }));
 }
 
 /**

@@ -21,7 +21,7 @@ import {
 } from "@/lib/classify";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
-import { rescheduleDeadline, toCalendarDate, type StudyProfile } from "@/lib/scheduler";
+import { rescheduleDeadline, toCalendarDate, type ScheduleWarning, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences, saveClassroomClasses } from "@/lib/settings";
 import { classPost, matchStudyGuides } from "@/lib/studyGuideMatch";
 import { fetchAnnouncements } from "@/features/vault/announcements";
@@ -74,6 +74,10 @@ export interface GoogleSyncResult {
   studyGuides?: Promise<string>;
   /** Calendars and classes that didn't load this time. */
   failedSources?: string[];
+  /** Sessions the planner couldn't fit. */
+  warnings?: ScheduleWarning[];
+  /** Handed in on Classroom, but still with sessions to do. */
+  turnedIn?: DeadlineRecord[];
 }
 
 export interface CalendarPick {
@@ -97,7 +101,7 @@ interface Candidate {
   isPost?: boolean;
 }
 
-type PlanState = Pick<GoogleSyncInput, "courses" | "deadlines" | "tasks">;
+type PlanState = Pick<GoogleSyncInput, "courses" | "deadlines" | "tasks"> & { warnings?: ScheduleWarning[] };
 type PlanContext = Pick<GoogleSyncInput, "uid" | "today" | "weaknessLogs" | "profile">;
 
 function findExisting(
@@ -168,6 +172,7 @@ async function addDeadline(
   });
   state.deadlines = [...state.deadlines, created.deadline];
   state.tasks = created.tasks;
+  state.warnings = [...(state.warnings ?? []), ...(created.warnings ?? [])];
 }
 
 /** Takes the saved copy of each session, so one ticked while the sync ran stays ticked. */
@@ -205,17 +210,20 @@ async function applyGoogleDate(
       existingTasks: state.tasks,
     });
     state.tasks = scheduled.tasks;
+    state.warnings = [...(state.warnings ?? []), ...(scheduled.warnings ?? [])];
     state.deadlines = deadlines;
     return true;
   }
 
   const moved = existing.due_date !== googleDate;
-  const nextTasks = moved
+  const rebuilt = moved
     ? rescheduleDeadline(existing, updated, state.tasks, {
         ...context,
         deadlines: deadlines.filter((d) => !d.is_tbd && Boolean(d.due_date)),
-      }).tasks
-    : state.tasks;
+      })
+    : undefined;
+  const nextTasks = rebuilt?.tasks ?? state.tasks;
+  state.warnings = [...(state.warnings ?? []), ...(rebuilt?.warnings ?? [])];
   state.tasks = await syncScheduleChanges({
     uid: context.uid,
     previousTaskIds: state.tasks.map((t) => t.id),
@@ -678,7 +686,7 @@ export async function syncGoogleCalendarAndClassroom(
   for (const item of calendarItems) {
     if (item.skipped || item.dueDate > importUntil || findExisting(state.deadlines, item)) continue;
     // Repeating events are usually timetable slots ("Chem Lab"), so the person decides.
-    if (item.seriesId !== item.eventId || !looksAcademic(item.title) || item.seriesId !== item.eventId) {
+    if (item.seriesId !== item.eventId || !looksAcademic(item.title)) {
       unsure.push(item);
       continue;
     }
@@ -732,7 +740,15 @@ export async function syncGoogleCalendarAndClassroom(
 
   state.tasks = await withSavedChanges(uid, state.tasks).catch(() => state.tasks);
 
+  const handedIn = new Set(loaded.flatMap((c) => Array.from(c.turnedIn.ids, (id) => `gcw_${id}`)));
+  const turnedIn = state.deadlines.filter(
+    (d) =>
+      handedIn.has(d.google_event_id ?? "") &&
+      state.tasks.some((t) => t.deadline_id === d.id && t.status === "PENDING")
+  );
+
   return {
+    turnedIn,
     studyGuides,
     vaultNote: vaultNote + materialNote,
     failedSources: Array.from(failed),

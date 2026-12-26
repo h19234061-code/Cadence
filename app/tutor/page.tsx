@@ -60,6 +60,7 @@ import {
   type TutorMode,
 } from "@/lib/gems";
 import { withSavedMaterial } from "@/lib/tutorMaterials";
+import { fetchClassFiles } from "@/features/vault/repository";
 
 function TutorWorkspaceInner() {
   const { user } = useAuth();
@@ -291,6 +292,8 @@ function TutorWorkspaceInner() {
     setErrorBanner(null);
     setAutoSaveToast(null);
 
+    // Read on each send, so something just saved or deleted is respected.
+    const vault = user && activeCourseId ? await fetchClassFiles(user.uid, activeCourseId) : null;
     const saved = user
       ? await withSavedMaterial({
           uid: user.uid,
@@ -299,6 +302,9 @@ function TutorWorkspaceInner() {
           notesText,
           attachments,
           query: `${stageParam ?? taskContext?.stageName ?? ""} ${trimmed}`,
+          vault: vault?.ok
+            ? vault.value.filter((v) => !v.removed && v.sourceType !== "announcement")
+            : [],
         })
       : { notesText, attachments, unopened: [] };
     if (saved.unopened.length) setErrorBanner(`Couldn't open: ${saved.unopened.join(", ")}.`);

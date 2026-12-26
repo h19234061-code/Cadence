@@ -5,6 +5,8 @@ import { AlertTriangle, CalendarClock, Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { CalendarPicks } from "@/components/CalendarPicks";
+import { TurnedInNotice } from "@/components/TurnedInNotice";
+import { GuideExamPicker } from "@/components/GuideExamPicker";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
@@ -87,6 +89,7 @@ export default function DeadlinesPage() {
   const [postponingId, setPostponingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [calendarPicks, setCalendarPicks] = useState<CalendarPick[]>([]);
+  const [turnedIn, setTurnedIn] = useState<DeadlineRecord[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
@@ -125,10 +128,6 @@ export default function DeadlinesPage() {
   const activeCourses = useMemo(() => (user ? courses : []), [user, courses]);
   const activeDeadlines = useMemo(() => (user ? deadlines : []), [user, deadlines]);
   const activeTasks = useMemo(() => (user ? tasks : []), [user, tasks]);
-  const activeWeaknessLogs = useMemo(
-    () => (user ? weaknessLogs : []),
-    [user, weaknessLogs]
-  );
   const courseMap = useMemo(
     () => new Map(activeCourses.map((c) => [c.id, c])),
     [activeCourses]
@@ -264,11 +263,14 @@ export default function DeadlinesPage() {
     setPostponingId(targets[0].id);
     setErrorBanner(null);
     setStatusBanner(null);
-    let list = activeDeadlines;
-    let current = activeTasks;
     const found: ScheduleWarning[] = [];
     try {
-      for (const target of targets) {
+      const latest = await fetchDashboardSnapshot(user.uid);
+      let list = latest.deadlines;
+      let current = latest.tasks;
+      for (const { id } of targets) {
+        const target = list.find((d) => d.id === id);
+        if (!target) continue;
         const updated: DeadlineRecord = { ...target, type, updated_at: new Date().toISOString() };
         const nextList = list.map((d) => (d.id === target.id ? updated : d));
         let nextTasks: Parameters<typeof syncScheduleChanges>[0]["nextTasks"] = current;
@@ -277,7 +279,7 @@ export default function DeadlinesPage() {
           const rebuilt = rescheduleDeadline(target, updated, current, {
             today,
             deadlines: nextList.filter((d) => !d.is_tbd && Boolean(d.due_date)),
-            weaknessLogs: activeWeaknessLogs,
+            weaknessLogs: latest.weaknessLogs,
             profile,
           });
           nextTasks = rebuilt.tasks;
@@ -331,6 +333,8 @@ export default function DeadlinesPage() {
       setTasks(result.tasks);
       markSynced(user.uid);
       setCalendarPicks(result.picks);
+      setTurnedIn(result.turnedIn ?? []);
+      setWarnings(result.warnings ?? []);
       setStatusBanner(describeSyncResult(result));
       void result.studyGuides?.then((note) => {
         if (note) setStatusBanner((banner) => `${banner ?? ""}${note}`);
@@ -358,15 +362,16 @@ export default function DeadlinesPage() {
     if (!user) return;
     setErrorBanner(null);
     try {
+      const latest = await fetchDashboardSnapshot(user.uid);
       const now = new Date().toISOString();
       const existingCourse = payload.courseId
-        ? activeCourses.find((c) => c.id === payload.courseId)
+        ? latest.courses.find((c) => c.id === payload.courseId)
         : undefined;
 
       const course: CourseRecord = existingCourse ?? {
         id: `course_${Date.now()}`,
         name: payload.courseName,
-        color: pickCourseColor(activeCourses.length),
+        color: pickCourseColor(latest.courses.length),
         active_school_year: currentSchoolYear(),
         recommended_gem: payload.recommendedGem,
         created_at: now,
@@ -382,17 +387,15 @@ export default function DeadlinesPage() {
         dueDate: payload.dueDate,
         isTbd: payload.isTbd,
         recommendedGem: payload.recommendedGem,
-        existingDeadlines: activeDeadlines,
-        existingTasks: activeTasks,
-        weaknessLogs: activeWeaknessLogs,
+        existingDeadlines: latest.deadlines,
+        existingTasks: latest.tasks,
+        weaknessLogs: latest.weaknessLogs,
         today,
         profile,
       });
 
-      if (!existingCourse) {
-        setCourses((prev) => [...prev, course]);
-      }
-      setDeadlines((prev) => [...prev, created.deadline]);
+      setCourses(existingCourse ? latest.courses : [...latest.courses, course]);
+      setDeadlines([...latest.deadlines, created.deadline]);
       setTasks(created.tasks);
       setWarnings(created.warnings);
       setStatusBanner(
@@ -502,6 +505,29 @@ export default function DeadlinesPage() {
             </p>
           ))}
         </div>
+      ) : null}
+
+      {user ? (
+        <>
+          <TurnedInNotice
+            uid={user.uid}
+            items={turnedIn}
+            onDone={(_, next) => setTasks(next)}
+            onError={setErrorBanner}
+          />
+          <GuideExamPicker
+            uid={user.uid}
+            today={today}
+            deadlines={activeDeadlines}
+            courseMap={courseMap}
+            onChange={(guideId, examId) =>
+              setDeadlines((prev) =>
+                prev.map((d) => (d.id === guideId ? { ...d, covers_deadline_id: examId || null } : d))
+              )
+            }
+            onError={setErrorBanner}
+          />
+        </>
       ) : null}
 
       {user ? <UnscheduledPanel tasks={tasks} deadlines={deadlines} today={today} /> : null}

@@ -38,6 +38,28 @@ function addNotes(typed: string, materials: MaterialRecord[], attached: Material
   return out;
 }
 
+/** Adds the class's Vault items that mention the current topic, in whatever room is left. */
+function addVault(typed: string, files: Array<{ title: string; text: string }>, query: string): string {
+  const words = [...new Set(wordsOf(query))];
+  const ranked = files
+    .filter((f) => !typed.includes(`--- ${f.title} ---`) && !typed.includes(`--- Auto: ${f.title} ---`))
+    .map((f) => {
+      const body = `${f.title} ${f.text}`.toLowerCase();
+      return { f, score: words.filter((w) => body.includes(w)).length };
+    })
+    .filter((n) => n.score > 0)
+    .sort((a, b) => b.score - a.score);
+  let out = typed;
+  for (const { f } of ranked) {
+    const head = `${out ? "\n\n" : ""}--- ${f.title} ---\n`;
+    const room = MAX_NOTE_CHARS - out.length - head.length;
+    if (room < 800) break;
+    const share = Math.min(room, 6000);
+    out += head + relevantExcerpt(f.text, words, share).slice(0, share);
+  }
+  return out;
+}
+
 /**
  * Adds the material saved for a test to one tutor message, since the tutor keeps no files.
  * Files the student attached by hand take priority over saved ones.
@@ -50,13 +72,16 @@ export async function withSavedMaterial(params: {
   attachments: UploadedSlideAttachment[];
   /** The stage and question, used to pick which notes go first. */
   query?: string;
+  /** The class's Vault items. */
+  vault?: Array<{ title: string; text: string }>;
   load?: typeof loadMaterialFile;
 }): Promise<{ notesText: string; attachments: UploadedSlideAttachment[]; unopened: string[] }> {
   const { uid, materials, deadlineId, load = loadMaterialFile } = params;
   const attached = deadlineId ? materialsForItem(materials, deadlineId).attached : [];
-  const notesText = deadlineId
+  const saved = deadlineId
     ? addNotes(params.notesText, materials, attached, params.query ?? "")
     : params.notesText;
+  const notesText = addVault(saved, params.vault ?? [], params.query ?? "");
 
   const attachments = [...params.attachments];
   const unopened: string[] = [];
