@@ -23,7 +23,7 @@ import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
 import { rescheduleDeadline, toCalendarDate, type StudyProfile } from "@/lib/scheduler";
 import { fetchSyncPreferences, saveClassroomClasses } from "@/lib/settings";
-import { driveFilesOf, matchStudyGuides } from "@/lib/studyGuideMatch";
+import { classPost, matchStudyGuides } from "@/lib/studyGuideMatch";
 import { fetchAnnouncements } from "@/features/vault/announcements";
 import { extractSchedule } from "@/features/vault/dates";
 import { saveVaultItems } from "@/features/vault/repository";
@@ -401,6 +401,8 @@ function describeMaterial(m: ClassMaterial): string {
 interface CourseWork {
   id?: string;
   title?: string;
+  description?: string;
+  materials?: ClassMaterial["materials"];
   creationTime?: string;
   dueDate?: { year?: number; month?: number; day?: number };
 }
@@ -713,9 +715,13 @@ export async function syncGoogleCalendarAndClassroom(
       today,
       courses: state.courses,
       deadlines: state.deadlines,
-      classFiles: loaded.map(({ gcName, materials }) => ({
+      classFiles: loaded.map(({ gcId, gcName, posts, materials, work }) => ({
         courseName: gcName,
-        files: driveFilesOf(materials.items),
+        posts: [
+          ...materials.items.map((m) => classPost(`gcm_${m.id}`, `classroom-material:${gcId}:${m.id}`, m.title, m.description, m.materials)),
+          ...(posts.all ?? []).map((a) => classPost(`gca_${a.id}`, `classroom-announcement:${gcId}:${a.id}`, a.title, a.text, a.materials)),
+          ...work.items.map((w) => classPost(`gcw_${w.id}`, null, w.title, w.description, w.materials)),
+        ],
       })),
   }).catch(() => " Study guides couldn't be matched: sync again to retry.");
 

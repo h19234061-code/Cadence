@@ -5,6 +5,7 @@ export type DifficultyTier = "foundational" | "exam_standard" | "twist_proof";
 export type ReviewStatus = "parsed" | "needs_review";
 
 export const UNASSIGNED = "unassigned";
+export type Removal = "unrelated" | "deleted";
 
 export interface VisualRef {
   id: string;
@@ -49,6 +50,8 @@ export interface VaultFile extends Omit<VaultDraft, "classId" | "topic"> {
   drillStreak?: number;
   lastDrilledAt?: string;
   unassistedCheckRequired?: boolean;
+  /** "unrelated" items are on the Removed list and can be restored. */
+  removed?: Removal | null;
 }
 
 /** users/{uid}/vaultIndex/{fileId}: finds a file again after it has been moved. */
@@ -60,6 +63,9 @@ export interface IndexEntry {
   externalSourceId: string | null;
   manualClassId: string | null;
   createdAt: string;
+  removed?: Removal | null;
+  /** Restored by the person, so sync never removes it again. */
+  keep?: boolean;
 }
 
 export interface SaveCounts {

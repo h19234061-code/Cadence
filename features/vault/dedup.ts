@@ -21,8 +21,11 @@ export async function planSave(drafts: VaultDraft[], existing: IndexEntry[], now
     // Two different sources with the same short text are only duplicates if one of them has no source id.
     const duplicate = sameSource
       ? sameSource.contentHash === hash
-      : entries.some((e) => e.contentHash === hash && (!source || !e.externalSourceId));
-    if (duplicate) {
+      : entries.some(
+          (e) => e.contentHash === hash && e.removed !== "deleted" && (!source || !e.externalSourceId)
+        );
+    // Something you deleted stays deleted when sync sees its source again.
+    if (duplicate || sameSource?.removed === "deleted") {
       counts.skippedDuplicates++;
       continue;
     }
@@ -35,6 +38,8 @@ export async function planSave(drafts: VaultDraft[], existing: IndexEntry[], now
       externalSourceId: source,
       manualClassId: sameSource?.manualClassId ?? null,
       createdAt: sameSource?.createdAt ?? now,
+      ...(sameSource?.removed ? { removed: sameSource.removed } : {}),
+      ...(sameSource?.keep ? { keep: true } : {}),
     };
     const pending = writes.get(fileId);
     const previous = pending ? pending.previous : (sameSource ?? null);

@@ -8,14 +8,8 @@ import {
   type MaterialRecord,
 } from "@/lib/materials";
 import { extractPages } from "@/features/vault/extract";
-import { saveVaultItems } from "@/features/vault/repository";
+import { saveVaultItems, setUnrelated } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
-
-/** A sample from the start, middle and end, so a title page doesn't decide the match. */
-export function sample(text: string): string {
-  const middle = Math.floor(text.length / 2);
-  return text.length <= 780 ? text : [text.slice(0, 260), text.slice(middle, middle + 260), text.slice(-260)].join(" … ");
-}
 
 /** The parts of a long file that mention the guide's topics, in their original order. */
 export function relevantExcerpt(text: string, topics: string[], limit: number): string {
@@ -36,7 +30,7 @@ export function relevantExcerpt(text: string, topics: string[], limit: number): 
 
 const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const AUTO = "Auto: ";
-/** The chat route sends 20,000 characters of notes, shared by up to 4 files. */
+/** The chat route sends 20,000 characters of notes, shared by every saved file. */
 const NOTE_CHARS = 4_800;
 const MAX_INLINE_BYTES = 2.5 * 1024 * 1024;
 
@@ -45,10 +39,20 @@ export interface DriveRef {
   title: string;
 }
 
+export interface ClassPost {
+  postId: string;
+  /** The Vault source for this post's own text; coursework isn't kept there. */
+  sourceId: string | null;
+  title: string;
+  text: string;
+  files: Array<DriveRef & { postId: string }>;
+  /** Has links, videos or forms, which can't be read. */
+  hasOther: boolean;
+}
+
 export interface ClassFiles {
   courseName: string;
-  /** Newest first. `postId` is the Classroom material the file came from. */
-  files: Array<DriveRef & { postId: string }>;
+  posts: ClassPost[];
 }
 
 interface Post {
@@ -56,7 +60,7 @@ interface Post {
   materials?: Array<{ driveFile?: { driveFile?: { id?: string; title?: string } } }>;
 }
 
-export function driveFilesOf(posts: Post[]): ClassFiles["files"] {
+export function driveFilesOf(posts: Post[]): ClassPost["files"] {
   const seen = new Set<string>();
   return posts.flatMap((post) =>
     (post.materials ?? []).flatMap((entry) => {
@@ -66,6 +70,23 @@ export function driveFilesOf(posts: Post[]): ClassFiles["files"] {
       return [{ id: file.id, title: file.title ?? "Class file", postId: post.id ?? "" }];
     })
   );
+}
+
+export function classPost(
+  postId: string,
+  sourceId: string | null,
+  title: string | undefined,
+  text: string | undefined,
+  materials: Post["materials"]
+): ClassPost {
+  return {
+    postId,
+    sourceId,
+    title: (title ?? "").trim(),
+    text: (text ?? "").trim(),
+    files: driveFilesOf([{ id: postId, materials }]),
+    hasOther: (materials ?? []).some((m) => !m.driveFile?.driveFile?.id),
+  };
 }
 
 interface Content {
@@ -98,16 +119,24 @@ async function readBytes(buffer: ArrayBuffer, name: string, mimeType: string): P
   }
 }
 
-async function readDriveFile(file: DriveRef, token: string): Promise<Content> {
+async function readDriveFile(
+  file: DriveRef,
+  token: string,
+  known?: (stamp: string) => boolean
+): Promise<Content & { stamp: string }> {
   const init = () => ({
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(20_000),
   });
   const url = `${DRIVE}/${encodeURIComponent(file.id)}`;
-  const meta = await fetch(`${url}?fields=mimeType,size&supportsAllDrives=true`, init());
+  const meta = await fetch(`${url}?fields=mimeType,size,modifiedTime&supportsAllDrives=true`, init());
   if (!meta.ok) throw new Error(`Drive ${meta.status}`);
-  const { mimeType = "", size } = (await meta.json()) as { mimeType?: string; size?: string };
-  if (Number(size ?? 0) > 10 * 1024 * 1024) return { text: "" };
+  const { mimeType = "", size, modifiedTime: stamp = "" } = (await meta.json()) as {
+    mimeType?: string;
+    size?: string;
+    modifiedTime?: string;
+  };
+  if (known?.(stamp) || Number(size ?? 0) > 10 * 1024 * 1024) return { text: "", stamp };
   const isGoogleText =
     mimeType === "application/vnd.google-apps.document" ||
     mimeType === "application/vnd.google-apps.presentation";
@@ -116,8 +145,8 @@ async function readDriveFile(file: DriveRef, token: string): Promise<Content> {
     init()
   );
   if (!res.ok) throw new Error(`Drive ${res.status}`);
-  if (isGoogleText) return { text: await res.text() };
-  return readBytes(await res.arrayBuffer(), file.title, mimeType);
+  if (isGoogleText) return { text: await res.text(), stamp };
+  return { ...(await readBytes(await res.arrayBuffer(), file.title, mimeType)), stamp };
 }
 
 async function readMaterial(uid: string, material: MaterialRecord): Promise<Content> {
@@ -127,10 +156,56 @@ async function readMaterial(uid: string, material: MaterialRecord): Promise<Cont
   return readBytes(bytes.buffer, material.name, material.mime_type);
 }
 
+const TEST_TYPES = new Set(["QUIZ", "EXAM", "FINAL"]);
+const BATCH = 8;
+/** New items judged per sync, to stay inside a free Gemini quota. The rest wait for the next one. */
+const PER_SYNC = 48;
+
+interface Verdict {
+  stamp: string;
+  topics: number[];
+}
+interface Memory {
+  guides: Record<string, string[]>;
+  topicsKey: string;
+  verdicts: Record<string, Verdict>;
+}
+interface Unit {
+  id: string;
+  title: string;
+  stamp: string;
+  text: string;
+  file: boolean;
+}
+
+function readMemory(key: string): Memory {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(key) ?? "") as Memory;
+    if (saved.guides && saved.verdicts) return saved;
+  } catch {
+    // Nothing saved yet, or unreadable: judge everything again.
+  }
+  return { guides: {}, topicsKey: "", verdicts: {} };
+}
+
+class Busy extends Error {}
+
+async function askGemini<T>(key: string, body: object): Promise<T> {
+  const res = await fetch("/api/study-guide", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-gemini-key": key },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (res.status === 429) throw new Busy();
+  if (!res.ok) throw new Error(`Matching ${res.status}`);
+  return (await res.json()) as T;
+}
+
 /**
- * For each upcoming test with a study guide (uploaded, or posted on Classroom), saves the matching
- * class files to that test's materials (for the tutor) and to the Vault (for drills).
- * Returns a sentence for the sync banner.
+ * Takes the topics of every study guide in a class, judges each readable file and post against
+ * them, saves matching files for the tutor and Vault, and moves synced items that match nothing
+ * to the Vault's Removed list. Returns a sentence for the sync banner.
  */
 export async function matchStudyGuides(params: {
   uid: string;
@@ -141,112 +216,224 @@ export async function matchStudyGuides(params: {
   classFiles: ClassFiles[];
 }): Promise<string> {
   const { uid, token, today, courses, deadlines, classFiles } = params;
+  if (!classFiles.some((c) => c.posts.length > 0)) return "";
   const key = readGeminiKey();
-  if (!classFiles.some((c) => c.files.length > 0)) return "";
   if (!key) return " Add your Gemini key in Settings to match study guides.";
 
   const materials = await fetchMaterials(uid);
+  const notes: string[] = [];
+  let budget = PER_SYNC;
   let added = 0;
-  let handled = 0;
+  let unreadable = 0;
+  let waiting = false;
   let blocked = false;
-  let failed = false;
 
-  for (const deadline of deadlines) {
-    if (handled >= 3) break;
-    if (deadline.due_date && deadline.due_date < today) continue;
-    const attached = materials.filter((m) => m.deadline_ids.includes(deadline.id));
-    const course = courses.find((c) => c.id === deadline.course_id);
-    const files = classFiles.find(
-      (c) => c.courseName.split(" - ")[0].trim().toLowerCase() === course?.name.toLowerCase()
-    )?.files;
-    if (!course || !files) continue;
-    const uploaded = attached.find((m) => !m.name.startsWith(AUTO) && isStudyGuide(m.name));
-    const postId = deadline.google_event_id?.startsWith("gcm_")
-      ? deadline.google_event_id.slice(4)
-      : "";
-    const posted = files.find((f) => f.postId === postId && isStudyGuide(deadline.title));
-    if (!uploaded && !posted) continue;
-    // Runs again only when the guide or the class's files change.
-    const memory = `cadence_guide_${uid}_${deadline.id}`;
-    const signature = [uploaded?.id ?? posted?.id, ...files.map((f) => f.id)].join(",");
-    if (window.localStorage.getItem(memory) === signature) continue;
-    handled += 1;
-
-    try {
-      const guide = uploaded
-        ? await readMaterial(uid, uploaded)
-        : await readDriveFile(posted!, token);
-      if (!guide.text.trim() && !guide.inline) continue;
-
-      const read: Array<DriveRef & { text: string }> = [];
-      for (const file of files.filter((f) => f.id !== posted?.id).slice(0, 20)) {
-        try {
-          const { text } = await readDriveFile(file, token);
-          if (text.trim()) read.push({ id: file.id, title: file.title, text: text.trim() });
-        } catch (err) {
-          if (err instanceof Error && err.message === "Drive 403") blocked = true;
-        }
-      }
-      if (read.length === 0) continue;
-
-      const res = await fetch("/api/study-guide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-gemini-key": key },
-        body: JSON.stringify({
-          guide: guide.inline ?? { text: guide.text },
-          candidates: read.map((f) => ({ id: f.id, title: f.title, excerpt: sample(f.text) })),
-        }),
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (!res.ok) {
-        failed = true;
-        continue;
-      }
-      const { ids, topics } = (await res.json()) as { ids: string[]; topics: string[] };
-      const picked = read.filter(
-        (f) => ids.includes(f.id) && !attached.some((m) => m.name === `${AUTO}${f.title}`.slice(0, 120))
+  try {
+    for (const { courseName, posts } of classFiles) {
+      const course = courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
+      if (!course) continue;
+      const uploaded = materials.filter(
+        (m) => m.course_id === course.id && !m.name.startsWith(AUTO) && isStudyGuide(m.name)
       );
-      if (picked.length === 0) {
-        window.localStorage.setItem(memory, signature);
-        continue;
-      }
+      const posted = posts.filter((p) => isStudyGuide(p.title));
+      if (uploaded.length + posted.length === 0) continue;
 
-      const saved = await saveVaultItems(
-        uid,
-        picked.map((f) => ({
-          title: f.title,
-          text: f.text,
-          classId: course.id,
-          topic: f.title,
-          sourceType: "notes" as const,
-          materialRole: suggestMaterialRole(f.title),
-          visualRefs: [],
-          schedule: null,
-          scope: "",
-          externalSourceId: `classroom-file:${f.id}`,
+      const memoryKey = `cadence_match_${uid}_${course.id}`;
+      const memory = readMemory(memoryKey);
+      const remember = () => window.localStorage.setItem(memoryKey, JSON.stringify(memory));
+
+      // 1. The topics of each guide.
+      const guides: Array<{ topics: string[]; deadlineIds: string[] }> = [];
+      let allGuidesRead = true;
+      const sources = [
+        ...uploaded.map((m) => ({ id: m.id, deadlineIds: m.deadline_ids, read: () => readMaterial(uid, m) })),
+        ...posted.map((p) => ({
+          id: p.postId,
+          deadlineIds: deadlines.filter((d) => d.google_event_id === p.postId).map((d) => d.id),
+          read: async (): Promise<Content> => {
+            const parts: string[] = [p.text];
+            let inline: Content["inline"];
+            for (const file of p.files) {
+              const content = await readDriveFile(file, token);
+              parts.push(content.text);
+              inline = inline ?? content.inline;
+            }
+            const text = parts.join("\n").trim();
+            // A scanned guide has no text of its own, so send the scan.
+            return inline && text === p.text ? { text: "", inline } : { text };
+          },
+        })),
+      ];
+      for (const source of sources) {
+        // A guide edited in place keeps its id, so its files' dates are part of the memory key.
+        let id = source.id;
+        for (const file of posted.find((p) => p.postId === source.id)?.files ?? []) {
+          id += (await readDriveFile(file, token, () => true)).stamp;
+        }
+        if (!memory.guides[id]) {
+          const content = await source.read();
+          if (content.text.trim() || content.inline) {
+            const { topics } = await askGemini<{ topics: string[] }>(key, {
+              guide: content.inline ?? { text: content.text },
+            });
+            if (topics.length > 0) memory.guides[id] = topics;
+          }
+        }
+        if (memory.guides[id]) guides.push({ topics: memory.guides[id], deadlineIds: source.deadlineIds });
+        else allGuidesRead = false;
+      }
+      const topics = guides.flatMap((g) => g.topics);
+      if (topics.length === 0) continue;
+      const topicsKey = JSON.stringify(guides);
+      if (memory.topicsKey !== topicsKey) {
+        memory.topicsKey = topicsKey;
+        memory.verdicts = {};
+      }
+      remember();
+
+      // 2. Judge everything new or changed, a few items at a time.
+      const guidePosts = new Set(posted.map((p) => p.postId));
+      const files = driveFilesOf(
+        posts.filter((p) => !guidePosts.has(p.postId)).map((p) => ({
+          id: p.postId,
+          materials: p.files.map((f) => ({ driveFile: { driveFile: { id: f.id, title: f.title } } })),
         }))
       );
-      if (!saved.ok) throw new Error(saved.error.message);
-      for (const f of picked) {
-        await saveNoteMaterial({
-          uid,
-          courseId: course.id,
-          deadlineId: deadline.id,
-          name: `${AUTO}${f.title}`,
-          text: relevantExcerpt(f.text, topics, NOTE_CHARS),
+      const batch: Unit[] = [];
+      const judge = async () => {
+        if (batch.length === 0) return;
+        const units = batch.splice(0);
+        const { matches } = await askGemini<{ matches: Array<{ id?: string; topics?: number[] }> }>(key, {
+          topics,
+          items: units.map((u) => ({ id: u.id, title: u.title, excerpt: relevantExcerpt(u.text, topics, 2400) })),
         });
-        added += 1;
+        const drafts: Unit[] = [];
+        for (const unit of units) {
+          const found = matches.find((m) => m.id === unit.id)?.topics;
+          if (!Array.isArray(found)) continue; // no verdict, so ask again next sync
+          const hits = found.filter((t) => Number.isInteger(t) && t >= 0 && t < topics.length);
+          memory.verdicts[unit.id] = { stamp: unit.stamp, topics: hits };
+          if (unit.file && hits.length > 0) drafts.push(unit);
+        }
+        if (drafts.length > 0) {
+          const saved = await saveVaultItems(
+            uid,
+            drafts.map((u) => ({
+              title: u.title,
+              text: u.text,
+              classId: course.id,
+              topic: u.title,
+              sourceType: "notes" as const,
+              materialRole: suggestMaterialRole(u.title),
+              visualRefs: [],
+              schedule: null,
+              scope: "",
+              externalSourceId: `classroom-file:${u.id}`,
+            }))
+          );
+          if (!saved.ok) throw new Error(saved.error.message);
+          for (const unit of drafts) {
+            let start = 0;
+            for (const guide of guides) {
+              const own = memory.verdicts[unit.id].topics.some((t) => t >= start && t < start + guide.topics.length);
+              start += guide.topics.length;
+              if (!own) continue;
+              for (const deadlineId of guide.deadlineIds) {
+                const name = `${AUTO}${unit.title}`.slice(0, 120);
+                if (materials.some((m) => m.name === name && m.deadline_ids.includes(deadlineId))) continue;
+                materials.push(
+                  await saveNoteMaterial({
+                    uid,
+                    courseId: course.id,
+                    deadlineId,
+                    name,
+                    text: relevantExcerpt(unit.text, guide.topics, NOTE_CHARS),
+                  })
+                );
+                added += 1;
+              }
+            }
+          }
+        }
+        remember();
+      };
+      const queue = async (unit: Unit) => {
+        budget -= 1;
+        batch.push(unit);
+        if (batch.length === BATCH) await judge();
+      };
+
+      for (const post of posts) {
+        if (guidePosts.has(post.postId) || !post.sourceId) continue;
+        const stamp = `${post.title.length}:${post.text.length}`;
+        if (memory.verdicts[post.postId]?.stamp === stamp) continue;
+        if (budget <= 0) waiting = true;
+        else await queue({ id: post.postId, title: post.title, stamp, text: `${post.title}\n${post.text}`, file: false });
       }
-      window.localStorage.setItem(memory, signature);
-    } catch (err) {
-      if (err instanceof Error && err.message === "Drive 403") blocked = true;
-      else failed = true;
+      for (const file of files) {
+        if (budget <= 0) {
+          waiting = true;
+          break;
+        }
+        let content: Content & { stamp: string };
+        try {
+          content = await readDriveFile(file, token, (s) => memory.verdicts[file.id]?.stamp === s);
+        } catch (err) {
+          if (err instanceof Error && err.message === "Drive 403") blocked = true;
+          delete memory.verdicts[file.id];
+          unreadable += 1;
+          continue;
+        }
+        if (memory.verdicts[file.id]?.stamp === content.stamp) continue;
+        delete memory.verdicts[file.id];
+        if (!content.text.trim()) unreadable += 1;
+        else await queue({ id: file.id, title: file.title, stamp: content.stamp, text: content.text.trim(), file: true });
+      }
+      await judge();
+
+      const covered = new Set(Object.values(memory.verdicts).flatMap((v) => v.topics));
+      const missing = topics.filter((_, i) => !covered.has(i));
+      if (!waiting && missing.length > 0) notes.push(` ${course.name}: nothing found for ${missing.slice(0, 5).join(", ")}.`);
+
+      // 3. Remove only when every guide was read and no upcoming test is without one.
+      const bare = deadlines.find(
+        (d) =>
+          d.course_id === course.id &&
+          TEST_TYPES.has(d.type) &&
+          (!d.due_date || d.due_date >= today) &&
+          !guides.some((g) => g.deadlineIds.includes(d.id))
+      );
+      if (bare) notes.push(` ${course.name}: nothing removed until "${bare.title}" has a study guide.`);
+
+      const verdictOf = (id: string) => memory.verdicts[id]?.topics;
+      const changes = new Map<string, boolean>();
+      const note = (source: string, ids: string[], unknown: boolean) => {
+        if (ids.some((id) => (verdictOf(id)?.length ?? 0) > 0)) changes.set(source, false);
+        else if (!bare && allGuidesRead && !unknown && ids.every((id) => verdictOf(id))) changes.set(source, true);
+      };
+      for (const post of posts) {
+        if (guidePosts.has(post.postId) || !post.sourceId) continue;
+        note(post.sourceId, [post.postId, ...post.files.map((f) => f.id)], post.hasOther);
+      }
+      for (const file of files) note(`classroom-file:${file.id}`, [file.id], false);
+      const moved = await setUnrelated(uid, changes);
+      if (moved.ok && moved.value > 0) notes.push(` ${moved.value} unrelated item(s) moved to the Vault's Removed list.`);
     }
+  } catch (err) {
+    notes.push(
+      err instanceof Busy
+        ? " Gemini's limit was reached: sync again later to continue matching."
+        : err instanceof Error && err.message === "Drive 403"
+          ? " Drive files were blocked: allow Drive access and check the Drive API is on."
+          : " Study guide matching stopped early: sync again to continue."
+    );
   }
 
   return [
-    added > 0 ? ` Matched ${added} class file${added === 1 ? "" : "s"} to study guides.` : "",
+    added > 0 ? ` Added ${added} class file(s) to the tutor's material.` : "",
+    ...notes,
     blocked ? " Some Drive files were blocked: allow Drive access and check the Drive API is on." : "",
-    failed ? " A study guide couldn't be matched: sync again to retry." : "",
+    unreadable > 0 ? ` ${unreadable} file(s) couldn't be read, so they were left alone.` : "",
+    waiting ? " More items are waiting: sync again to continue." : "",
   ].join("");
 }

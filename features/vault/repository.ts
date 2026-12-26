@@ -89,6 +89,7 @@ export function saveVaultItems(
           difficultyTier: "foundational",
           createdAt: entry.createdAt,
           updatedAt: now,
+          ...(entry.removed ? { removed: entry.removed } : {}),
         };
         if (previous && (previous.classId !== entry.classId || previous.topicSlug !== entry.topicSlug)) {
           batch.delete(fileRef(f, uid, previous));
@@ -125,7 +126,38 @@ export function deleteFile(uid: string, file: VaultFile): Promise<Result<void>> 
   return attempt(async (f) => {
     const batch = writeBatch(f);
     batch.delete(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }));
-    batch.delete(doc(indexCol(f, uid), file.id));
+    // The index entry stays as a marker, so the next sync doesn't bring the item back.
+    batch.set(doc(indexCol(f, uid), file.id), { removed: "deleted" }, { merge: true });
+    await settleWrite(batch.commit());
+  });
+}
+
+/** Puts synced items on the Removed list, or takes them off, by their Classroom source. */
+export function setUnrelated(uid: string, changes: Map<string, boolean>): Promise<Result<number>> {
+  return attempt(async (f) => {
+    const entries = (await readIndex(f, uid)).filter((e) => {
+      const unrelated = e.externalSourceId ? changes.get(e.externalSourceId) : undefined;
+      if (unrelated === undefined || e.keep || e.removed === "deleted") return false;
+      return unrelated !== (e.removed === "unrelated");
+    });
+    for (let start = 0; start < entries.length; start += 200) {
+      const batch = writeBatch(f);
+      for (const e of entries.slice(start, start + 200)) {
+        const removed = changes.get(e.externalSourceId!) ? "unrelated" : null;
+        batch.update(fileRef(f, uid, e), { removed });
+        batch.update(doc(indexCol(f, uid), e.fileId), { removed });
+      }
+      await settleWrite(batch.commit());
+    }
+    return entries.filter((e) => changes.get(e.externalSourceId!)).length;
+  });
+}
+
+export function restoreFile(uid: string, file: VaultFile): Promise<Result<void>> {
+  return attempt(async (f) => {
+    const batch = writeBatch(f);
+    batch.update(fileRef(f, uid, { classId: file.classId, topicSlug: file.topicSlug, fileId: file.id }), { removed: null });
+    batch.update(doc(indexCol(f, uid), file.id), { removed: null, keep: true });
     await settleWrite(batch.commit());
   });
 }

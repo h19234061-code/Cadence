@@ -5,7 +5,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { fetchCoursesLite } from "@/lib/tutorContext";
 import { friendlyError } from "@/lib/friendlyError";
 import { SOFT_CAP } from "../backlog";
-import { deleteFile, fetchClassFiles, moveToClass, saveVaultItems } from "../repository";
+import { deleteFile, fetchClassFiles, moveToClass, restoreFile, saveVaultItems } from "../repository";
 import { UNASSIGNED, type MaterialRole, type VaultDraft, type VaultFile } from "../types";
 import { ColdGateModal } from "./ColdGateModal";
 import { PriorityQueue } from "./PriorityQueue";
@@ -29,6 +29,7 @@ export function VaultTab() {
   const uid = user?.uid;
   const [courses, setCourses] = useState<Course[]>([]);
   const [files, setFiles] = useState<VaultFile[]>([]);
+  const [removed, setRemoved] = useState<VaultFile[]>([]);
   const [role, setRole] = useState<MaterialRole | null>(null);
   const [triage, setTriage] = useState<"open" | "blocked" | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -42,7 +43,9 @@ export function VaultTab() {
       const list = await fetchCoursesLite(uid);
       const results = await Promise.all([UNASSIGNED, ...list.map((c) => c.id)].map((id) => fetchClassFiles(uid, id)));
       setCourses(list);
-      setFiles(results.flatMap((r) => (r.ok ? r.value : [])));
+      const all = results.flatMap((r) => (r.ok ? r.value : []));
+      setFiles(all.filter((f) => !f.removed));
+      setRemoved(all.filter((f) => f.removed === "unrelated"));
       const bad = results.find((r) => !r.ok);
       if (bad && !bad.ok) fail(bad.error.message);
       else setFailure(null);
@@ -99,6 +102,12 @@ export function VaultTab() {
     const result = await deleteFile(uid, file);
     if (result.ok) return load();
     setFailure({ action: "Deleting", reason: result.error.message, retry: () => void remove(file) });
+  };
+
+  const restore = async (file: VaultFile): Promise<void> => {
+    const result = await restoreFile(uid, file);
+    if (result.ok) return load();
+    setFailure({ action: "Restoring", reason: result.error.message, retry: () => void restore(file) });
   };
 
   const snooze = () => {
@@ -177,6 +186,18 @@ export function VaultTab() {
           ))}
         </section>
       ))}
+      {removed.length > 0 && (
+        <details className="rounded-xl border border-[#27272A] bg-[#111114] p-4 text-sm">
+          <summary className="cursor-pointer font-semibold">Removed ({removed.length})</summary>
+          <p className="mt-2 text-xs text-zinc-400">Matched no study guide. The tutor and drills don&apos;t see these.</p>
+          {removed.map((file) => (
+            <div key={file.id} className="mt-2 flex items-center justify-between gap-3">
+              <span className="truncate">{file.title}</span>
+              <button type="button" onClick={() => void restore(file)} className={pill(false)}>Restore</button>
+            </div>
+          ))}
+        </details>
+      )}
     </div>
   );
 }

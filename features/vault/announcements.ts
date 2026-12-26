@@ -9,6 +9,12 @@ export interface Announcement {
 export interface AnnouncementResult {
   status: "ok" | "scope_missing" | "error";
   items: Announcement[];
+  /** Every announcement with its attachments, for study guide matching. */
+  all?: Array<Announcement & { materials: Attached[] }>;
+}
+
+export interface Attached {
+  driveFile?: { driveFile?: { id?: string; title?: string } };
 }
 
 export const ANNOUNCEMENTS_SCOPE = "https://www.googleapis.com/auth/classroom.announcements.readonly";
@@ -24,7 +30,7 @@ export function cleanTitle(text: string): string {
 export const isRelevant = (text: string): boolean => RELEVANT.test(text);
 
 interface Page {
-  announcements?: Array<{ id?: string; text?: string; updateTime?: string }>;
+  announcements?: Array<{ id?: string; text?: string; updateTime?: string; materials?: Attached[] }>;
   nextPageToken?: string;
 }
 
@@ -35,6 +41,7 @@ export async function fetchAnnouncements(
   request: typeof fetch = fetch
 ): Promise<AnnouncementResult> {
   const items: Announcement[] = [];
+  const all: NonNullable<AnnouncementResult["all"]> = [];
   let pageToken = "";
   try {
     for (let page = 0; page < MAX_PAGES; page++) {
@@ -44,17 +51,20 @@ export async function fetchAnnouncements(
         `https://classroom.googleapis.com/v1/courses/${encodeURIComponent(courseId)}/announcements?${query}`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      if (!res.ok) return { status: res.status === 403 ? "scope_missing" : "error", items };
+      if (!res.ok) return { status: res.status === 403 ? "scope_missing" : "error", items, all };
       const data = (await res.json()) as Page;
       for (const a of data.announcements ?? []) {
-        if (!a.id || !a.text || !isRelevant(a.text)) continue;
+        if (!a.id) continue;
+        const text = a.text ?? "";
+        all.push({ id: a.id, courseId, title: cleanTitle(text), text, updateTime: a.updateTime ?? "", materials: a.materials ?? [] });
+        if (!a.text || !isRelevant(a.text)) continue;
         items.push({ id: a.id, courseId, title: cleanTitle(a.text), text: a.text, updateTime: a.updateTime ?? "" });
       }
       pageToken = data.nextPageToken ?? "";
       if (!pageToken) break;
     }
   } catch {
-    return { status: "error", items };
+    return { status: "error", items, all };
   }
-  return { status: "ok", items: items.sort((a, b) => a.updateTime.localeCompare(b.updateTime)) };
+  return { status: "ok", all, items: items.sort((a, b) => a.updateTime.localeCompare(b.updateTime)) };
 }
