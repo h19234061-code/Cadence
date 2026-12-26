@@ -31,6 +31,14 @@ const mockFetchCoursesLite = vi.fn(async () => [
   { id: "c2", name: "Physics" },
 ]);
 
+const mockAddWeaknessLogs = vi.fn<(params: { courseId: string; entries: Array<{ concept: string }> }) => Promise<[]>>(
+  async () => []
+);
+
+vi.mock("@/lib/firestore", () => ({
+  addWeaknessLogs: (params: { courseId: string; entries: Array<{ concept: string }> }) => mockAddWeaknessLogs(params),
+}));
+
 vi.mock("@/components/AuthProvider", () => ({
   useAuth: () => ({ user: { uid: "u1" } }),
 }));
@@ -194,6 +202,9 @@ describe("ColdGateModal", () => {
 
     expect(mockRecordDrill).toHaveBeenCalledWith("u1", [deriv], 1, false);
     expect(mockRecordDrill).toHaveBeenCalledWith("u1", [integ, rubric], 0, true);
+    expect(mockAddWeaknessLogs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ courseId: "c1", entries: [expect.objectContaining({ concept: "Question two" })] })
+    );
   });
 });
 

@@ -137,6 +137,8 @@ function TutorWorkspaceInner() {
   const [mobilePane, setMobilePane] = useState<"chat" | "notes" | "weakness">("chat");
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // Set at once, so a second tap (or "Drill this concept") can't start a parallel send.
+  const sendingRef = useRef(false);
 
   const expectedLoadKey = user ? `${user.uid}:${sessionId}` : null;
   const loadingSession = Boolean(user) && sessionState.loadedKey !== expectedLoadKey;
@@ -287,7 +289,8 @@ function TutorWorkspaceInner() {
   ) => {
     const trimmed = textToSend.trim();
     if (!trimmed && attachments.length === 0) return;
-    if (!geminiKey || loadingSession) return;
+    if (!geminiKey || loadingSession || sendingRef.current) return;
+    sendingRef.current = true;
 
     const effectiveMode = overrideMode ?? activeMode;
     setSending(true);
@@ -449,6 +452,7 @@ function TutorWorkspaceInner() {
       setComposerText(trimmed);
       setAttachments(attachments);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };

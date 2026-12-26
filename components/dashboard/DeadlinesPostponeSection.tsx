@@ -116,6 +116,11 @@ export function DeadlinesPostponeSection({
   const tbdDeadlines = deadlines.filter((d) => d.is_tbd || !d.due_date);
   const scheduledDeadlines = deadlines.filter((d) => !d.is_tbd && Boolean(d.due_date));
 
+  const confirmDelete = (dl: DeadlineRecord) => {
+    const warning = `Delete "${dl.title}" and all its study sessions, including finished ones? This can't be undone.`;
+    if (window.confirm(warning)) void onDeleteDeadline?.(dl);
+  };
+
   const handleDateChange = (deadline: DeadlineRecord, nextValue: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextValue)) return;
     const year = Number(nextValue.slice(0, 4));
@@ -201,7 +206,7 @@ export function DeadlinesPostponeSection({
                           disabled={isBusy}
                           title="Delete deadline"
                           aria-label={`Delete ${dl.title}`}
-                          onClick={() => void onDeleteDeadline?.(dl)}
+                          onClick={() => confirmDelete(dl)}
                           className={`rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-red-900 hover:text-red-300 disabled:opacity-50 ${onDeleteDeadline ? "" : "hidden"}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -467,7 +472,7 @@ export function DeadlinesPostponeSection({
                           disabled={isBusy}
                           title="Delete deadline"
                           aria-label={`Delete ${dl.title}`}
-                          onClick={() => void onDeleteDeadline?.(dl)}
+                          onClick={() => confirmDelete(dl)}
                           className={`rounded-lg border border-[#27272A] p-1 text-zinc-400 transition hover:border-red-900 hover:text-red-300 disabled:opacity-50 ${onDeleteDeadline ? "" : "hidden"}`}
                         >
                           {deletingId === dl.id ? (

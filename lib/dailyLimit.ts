@@ -1,4 +1,19 @@
 import type { StudyTaskRecord } from "@/lib/firestore";
+import { diffDays } from "@/lib/scheduler";
+
+/** A missed review is offered for this many days, then left in the history. */
+const REVIEW_GRACE_DAYS = 3;
+
+/** Today's reviews, plus recently missed ones whose test hasn't passed. */
+export function isCurrentReview(task: StudyTaskRecord, today: string): boolean {
+  if (task.scheduled_date === today) return true;
+  return (
+    task.status === "PENDING" &&
+    task.scheduled_date < today &&
+    diffDays(task.scheduled_date, today) <= REVIEW_GRACE_DAYS &&
+    !(task.due_date && task.due_date < today)
+  );
+}
 
 /**
  * Picks what fits in the minutes you have. Most urgent first (priority, then nearest due date);
@@ -11,7 +26,7 @@ export function fitToLimit(tasks: StudyTaskRecord[], minutes: number, today: str
       (t) =>
         t.status === "PENDING" &&
         !t.unscheduled &&
-        (t.scheduled_date === today || (t.task_type === "COLD_REVIEW" && t.scheduled_date < today))
+        (t.task_type === "COLD_REVIEW" ? isCurrentReview(t, today) : t.scheduled_date === today)
     )
     .sort(
       (a, b) =>

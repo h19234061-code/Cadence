@@ -2,6 +2,7 @@
 
 import { extractPages } from "@/features/vault/extract";
 import { splitNotes } from "@/lib/splitNotes";
+import { shrinkPhoto } from "@/lib/materials";
 import { useRef, useState } from "react";
 import {
   BookOpen,
@@ -127,7 +128,9 @@ export function NotesUploadPanel({
       0
     );
 
-    for (const file of Array.from(fileList)) {
+    for (const picked of Array.from(fileList)) {
+      // Phone photos are usually over the limit, so they are made smaller first.
+      const file = await shrinkPhoto(picked).catch(() => picked);
       // A large PDF can't be sent whole, so its text is saved to the class as notes.
       const isPdf = file.type === "application/pdf";
       if (file.size > MAX_ATTACHMENT_BYTES && isPdf && onSaveUpload && saveTargetLabel) {
@@ -189,7 +192,7 @@ export function NotesUploadPanel({
           name: file.name,
           mimeType,
           dataBase64,
-          previewUrl: isImage ? `data:${file.type};base64,${dataBase64}` : undefined,
+          previewUrl: isImage ? `data:${mimeType};base64,${dataBase64}` : undefined,
         });
         toSave.push({ name: file.name, mimeType, sizeBytes: file.size, dataBase64 });
         runningCount += 1;

@@ -75,6 +75,13 @@ describe("non-destructive planning", () => {
     expect(result.tasks).toContain(before[1]);
   });
 
+  it("never loses a weekly review across many rebuilds", () => {
+    for (let run = 0; run < 100; run += 1) {
+      const before = college();
+      expectNothingLost(before, build(trio, { today: TODAY, existingTasks: before, profile: P.college }).tasks);
+    }
+  });
+
   it("keeps unfinished prep for an exam that has passed", () => {
     const before = college();
     const result = build(trio, { today: "2027-01-20", existingTasks: before, profile: P.college });

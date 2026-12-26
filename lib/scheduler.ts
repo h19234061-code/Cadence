@@ -1117,6 +1117,8 @@ export function rebalanceSchedule(
           ceiling = ceiling ? minDate(ceiling, other.scheduled_date) : other.scheduled_date;
         }
       }
+      // A weekly review is never pulled into an earlier week, where a rebuild would lose track of it.
+      if (!task.deadline_id) floor = maxDate(floor, task.scheduled_date);
       const day = findDay(task, early ? floor : task.scheduled_date, floor, ceiling);
       if (!day) break;
       days.set(task.id, day);

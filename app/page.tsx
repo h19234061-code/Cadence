@@ -63,6 +63,7 @@ import {
   type StudyProfileId,
   type ScheduleWarning,
 } from "@/lib/scheduler";
+import { isCurrentReview } from "@/lib/dailyLimit";
 
 export default function DailyDashboardPage() {
   const { user, loading: authLoading } = useAuth();
@@ -206,8 +207,7 @@ export default function DailyDashboardPage() {
         (t) =>
           t.task_type === "COLD_REVIEW" &&
           t.status !== "ROLLED_OVER" &&
-          (t.scheduled_date === today ||
-            (t.status === "PENDING" && t.scheduled_date < today))
+          isCurrentReview(t, today)
       ),
     [activeTasks, today]
   );

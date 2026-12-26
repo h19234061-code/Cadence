@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { addWeaknessLogs } from "@/lib/firestore";
 import { useGeminiKey } from "@/lib/geminiKey";
 import { scheduleMissedReview } from "@/lib/missedReview";
 import { recordDrill } from "../repository";
 import { retrieveMaterials } from "../retrieval";
-import type { VaultFile } from "../types";
+import { UNASSIGNED, type VaultFile } from "../types";
 import { FIELD, pill } from "./QuickPaste";
 import { RetryToast, type Failure } from "./RetryToast";
 
@@ -91,6 +92,17 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
         ? topics.filter((t) => (scoreFor(t) ?? 1) < 1)
         : overall < 0.6 && topicSlug ? [topicSlug] : [];
       for (const topic of missed) scheduleMissedReview(uid, classId, topic);
+      // Keep the questions themselves, so the tutor and later reviews can retest them.
+      const entries = questions
+        .filter((_, i) => marks[i] !== true)
+        .map((q) => ({
+          concept: String(q.question).slice(0, 160),
+          mistake_explanation: `Missed in a drill on ${q.topic ?? topicSlug}.`,
+          memory_hook: `Answer: ${String(q.answer).slice(0, 300)}`,
+        }));
+      if (classId !== UNASSIGNED) {
+        void addWeaknessLogs({ uid, courseId: classId, entries }).catch((err) => console.error(err));
+      }
       return onClose();
     }
     setFailure({ action: "Saving your score", reason: result.error.message, retry: () => void finish() });
