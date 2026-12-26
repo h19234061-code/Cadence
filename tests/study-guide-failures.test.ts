@@ -19,7 +19,12 @@ const course = (id: string, name: string) => ({
 });
 
 beforeEach(() => {
-  localStorage.clear();
+  // Newer Node versions have their own localStorage that hides jsdom's and is undefined.
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  });
   mocks.deleted = new Set();
   mocks.note.mockReset().mockImplementation(async (p) => ({ name: p.name, deadline_ids: [p.deadlineId] }));
   mocks.save.mockReset().mockResolvedValue({ ok: true, value: {} });
