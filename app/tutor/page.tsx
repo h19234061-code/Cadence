@@ -22,7 +22,14 @@ import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { GeminiKeySteps } from "@/components/tutor/GeminiKeySteps";
 import { clearGeminiKey, useGeminiKey } from "@/lib/geminiKey";
 import { friendlyError } from "@/lib/friendlyError";
-import { fetchCoursesLite, fetchTaskContext, type TaskContext } from "@/lib/tutorContext";
+import {
+  fetchCoursesLite,
+  fetchDeadlinesLite,
+  fetchTaskContext,
+  type DeadlineLite,
+  type TaskContext,
+} from "@/lib/tutorContext";
+import { isStudyGuide } from "@/lib/classify";
 import {
   fetchMaterials,
   loadMaterialFile,
@@ -72,6 +79,8 @@ function TutorWorkspaceInner() {
   const [taskContext, setTaskContext] = useState<TaskContext | null>(null);
   const [courseOptions, setCourseOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [freeCourseId, setFreeCourseId] = useState("");
+  const [freeDeadlineId, setFreeDeadlineId] = useState("");
+  const [studyTargets, setStudyTargets] = useState<DeadlineLite[]>([]);
   const [taskMarkedDone, setTaskMarkedDone] = useState(false);
   const [markingDone, setMarkingDone] = useState(false);
   const [materials, setMaterials] = useState<MaterialRecord[]>([]);
@@ -247,6 +256,19 @@ function TutorWorkspaceInner() {
         if (!cancelled) setCourseOptions(list);
       })
       .catch(() => {});
+    fetchDeadlinesLite(user.uid)
+      .then((list) => {
+        const today = new Date().toLocaleDateString("en-CA");
+        if (!cancelled)
+          setStudyTargets(
+            list.filter(
+              (d) =>
+                (["EXAM", "FINAL", "QUIZ"].includes(d.type) || isStudyGuide(d.title)) &&
+                (d.is_tbd || d.due_date >= today)
+            )
+          );
+      })
+      .catch(() => {});
     if (taskIdParam) {
       fetchTaskContext(user.uid, taskIdParam)
         .then((ctx) => {
@@ -261,7 +283,8 @@ function TutorWorkspaceInner() {
 
   // The class this session is for decides which saved materials are offered and where uploads go.
   const activeCourseId = taskContext?.courseId ?? (freeCourseId || null);
-  const activeDeadlineId = taskContext?.deadlineId ?? null;
+  const activeDeadlineId = taskContext?.deadlineId ?? (freeDeadlineId || null);
+  const activeTitle = studyTargets.find((d) => d.id === activeDeadlineId)?.title ?? "";
   const saveTargetLabel = courseOptions.find((c) => c.id === activeCourseId)?.name ?? null;
 
   useEffect(() => {
@@ -325,7 +348,7 @@ function TutorWorkspaceInner() {
           deadlineId: activeDeadlineId,
           notesText,
           attachments,
-          query: `${stageParam ?? taskContext?.stageName ?? ""} ${trimmed}`,
+          query: `${activeTitle} ${stageParam ?? taskContext?.stageName ?? ""} ${trimmed}`,
           vault: vault?.ok
             ? vault.value.filter((v) => !v.removed && v.sourceType !== "announcement")
             : [],
@@ -428,7 +451,7 @@ function TutorWorkspaceInner() {
           const savedLogs = await addWeaknessLogs({
             uid: user.uid,
             courseId: taskContext?.courseId ?? (freeCourseId || "general"),
-            deadlineId: taskContext?.deadlineId ?? null,
+            deadlineId: activeDeadlineId,
             entries: data.weaknessLogs,
           });
           setWeaknessLogs((prev) => [...savedLogs, ...prev]);
@@ -904,20 +927,38 @@ function TutorWorkspaceInner() {
         </div>
       ) : courseOptions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-          <label htmlFor="practice-class">Practicing for</label>
+          <label htmlFor="practice-class">Studying for</label>
           <select
             id="practice-class"
-            value={freeCourseId}
-            onChange={(e) => setFreeCourseId(e.target.value)}
+            value={freeDeadlineId || freeCourseId}
+            onChange={(e) => {
+              const target = studyTargets.find((d) => d.id === e.target.value);
+              setFreeDeadlineId(target?.id ?? "");
+              setFreeCourseId(target?.course_id ?? e.target.value);
+            }}
             className="rounded-lg border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
           >
             <option value="">No specific class</option>
-            {courseOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
+            {studyTargets.length > 0 ? (
+              <optgroup label="Tests and study guides">
+                {studyTargets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.title} ({courseOptions.find((c) => c.id === d.course_id)?.name ?? "No class"})
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            <optgroup label="Whole class">
+              {courseOptions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </optgroup>
           </select>
+          {freeDeadlineId ? (
+            <span>{materialsForItem(materials, freeDeadlineId).attached.length} saved for this test</span>
+          ) : null}
         </div>
       ) : null}
 

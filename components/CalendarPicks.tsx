@@ -15,12 +15,15 @@ interface CalendarPicksProps {
   onError: (message: string) => void;
 }
 
-/** Calendar events Sync wasn't sure about. Nothing here is added unless ticked. */
+/** Calendar events and announced exams Sync wasn't sure about. Nothing here is added unless ticked. */
 export function CalendarPicks({ picks, input, onChange, onImported, onError }: CalendarPicksProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [dates, setDates] = useState<Record<string, string>>({});
   if (!input || picks.length === 0) return null;
-  const chosen = picks.filter((p) => selected.includes(p.eventId));
+  const chosen = picks
+    .filter((p) => selected.includes(p.eventId))
+    .map((p) => ({ ...p, dueDate: dates[p.eventId] ?? p.dueDate }));
 
   const add = async () => {
     setBusy(true);
@@ -47,9 +50,9 @@ export function CalendarPicks({ picks, input, onChange, onImported, onError }: C
 
   return (
     <section className="rounded-xl border border-[#27272A] bg-[#111114] p-4">
-      <h2 className="text-sm font-semibold text-white">Other calendar events</h2>
+      <h2 className="text-sm font-semibold text-white">Check before adding</h2>
       <p className="mt-1 text-xs text-zinc-400">
-        These repeat or don’t look like schoolwork, so they weren’t added. Tick any that should get a study plan.
+        Exams mentioned in announcements, and calendar events that repeat or don’t look like schoolwork. Check each date, then tick what should get a study plan.
       </p>
       <ul className="mt-3 max-h-72 divide-y divide-[#27272A] overflow-y-auto">
         {picks.map((pick) => (
@@ -68,10 +71,20 @@ export function CalendarPicks({ picks, input, onChange, onImported, onError }: C
               <span className="min-w-0">
                 <span className="block truncate text-zinc-200">{pick.title}</span>
                 <span className="block truncate text-zinc-500">
-                  {pick.dueDate}, {pick.calendarName}
+                  {pick.fromPost ? "From an announcement" : pick.dueDate}, {pick.calendarName}
                 </span>
               </span>
             </label>
+            {pick.fromPost ? (
+              <input
+                type="date"
+                aria-label={`Date for ${pick.title}`}
+                value={dates[pick.eventId] ?? pick.dueDate}
+                disabled={busy}
+                onChange={(e) => setDates((d) => ({ ...d, [pick.eventId]: e.target.value }))}
+                className="shrink-0 rounded-lg border border-[#27272A] bg-[#09090B] px-2 py-1 text-zinc-200 [color-scheme:dark]"
+              />
+            ) : null}
             <button
               type="button"
               disabled={busy}

@@ -38,7 +38,7 @@ describe("tutor material", () => {
       "explain interference"
     );
     expect(notesText.startsWith("--- Waves ---")).toBe(true);
-    expect(notesText.length).toBeLessThanOrEqual(20_000);
+    expect(notesText.length).toBeLessThanOrEqual(80_000);
   });
 
   it("includes a matched class file saved under another item only when it fits the topic", async () => {

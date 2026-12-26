@@ -8,7 +8,6 @@ import {
   Archive,
   CalendarClock,
   Compass,
-  FolderOpen,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -29,7 +28,6 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Daily Dashboard", shortLabel: "Today", icon: LayoutDashboard },
   { href: "/tutor", label: "6-Gem Tutor", shortLabel: "6-Gem", icon: Compass },
   { href: "/deadlines", label: "Deadlines", shortLabel: "Deadlines", icon: CalendarClock },
-  { href: "/materials", label: "Materials", shortLabel: "Materials", icon: FolderOpen },
   { href: "/vault", label: "Vault", shortLabel: "Vault", icon: Archive },
   { href: "/weakness-logs", label: "Weakness Logs", shortLabel: "Weakness", icon: AlertTriangle },
 ];
@@ -230,7 +228,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* Mobile Bottom Tab Bar */}
           <nav
             aria-label="Mobile Navigation"
-            className="fixed inset-x-0 bottom-0 z-40 grid h-[var(--mobile-nav-h)] grid-cols-6 border-t border-[#27272A] bg-[#09090B]/95 px-1.5 pt-1.5 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur lg:hidden"
+            className="fixed inset-x-0 bottom-0 z-40 grid h-[var(--mobile-nav-h)] grid-cols-5 border-t border-[#27272A] bg-[#09090B]/95 px-1.5 pt-1.5 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur lg:hidden"
           >
             {NAV_ITEMS.map((item) => {
               const active = isActiveRoute(item.href);

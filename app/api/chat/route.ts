@@ -49,7 +49,7 @@ const SUPPORTED_INLINE_MIME_PREFIXES = ["image/", "application/pdf"];
 // Keeps a single request small enough for Vercel (4.5 MB body limit) and cheap for the caller.
 const LIMITS = {
   userMessage: 8000,
-  notesText: 20000,
+  notesText: 80_000,
   stageName: 200,
   historyMessages: 40,
   historyText: 8000,

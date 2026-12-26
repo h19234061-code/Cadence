@@ -26,6 +26,7 @@ import { fetchSyncPreferences, saveClassroomClasses } from "@/lib/settings";
 import { classPost, matchStudyGuides } from "@/lib/studyGuideMatch";
 import { fetchAnnouncements } from "@/features/vault/announcements";
 import { extractSchedule } from "@/features/vault/dates";
+import { examMentions } from "@/lib/examAnnouncements";
 import { saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
 import { stripVisuals } from "@/features/vault/text";
@@ -87,6 +88,8 @@ export interface CalendarPick {
   title: string;
   dueDate: string;
   calendarName: string;
+  /** Read from an announcement, so the date needs checking. */
+  fromPost?: boolean;
 }
 
 /** Something Google returned. An empty dueDate means Classroom gave no date. */
@@ -747,6 +750,21 @@ export async function syncGoogleCalendarAndClassroom(
       state.tasks.some((t) => t.deadline_id === d.id && t.status === "PENDING")
   );
 
+  const mentioned: CalendarPick[] = examMentions({
+    classes: loaded.map(({ gcName, posts }) => ({ courseName: gcName, posts: posts.items })),
+    courses: state.courses,
+    deadlines: state.deadlines,
+    ignoredIds,
+    today,
+  }).map((m) => ({
+    eventId: m.eventId,
+    seriesId: m.eventId,
+    title: m.title,
+    dueDate: m.dueDate,
+    calendarName: m.courseName,
+    fromPost: true,
+  }));
+
   return {
     turnedIn,
     studyGuides,
@@ -756,7 +774,7 @@ export async function syncGoogleCalendarAndClassroom(
     importedCount,
     tbdImportedCount,
     updatedCount,
-    picks: Array.from(picks.values()),
+    picks: [...mentioned, ...picks.values()],
   };
 }
 
@@ -777,7 +795,7 @@ export function describeSyncResult(result: GoogleSyncResult): string {
     lines.push(`Moved ${result.updatedCount} date${result.updatedCount === 1 ? "" : "s"}.`);
   }
   if (lines.length > 0) lines.push("Your plan is updated.");
-  if (result.picks.length > 0) lines.push("Some calendar events need your pick below.");
+  if (result.picks.length > 0) lines.push("Some items need your OK below.");
   const failed = result.failedSources ?? [];
   if (failed.length > 0) {
     lines.unshift(`Sync incomplete: ${failed.join(", ")} didn't load. Tap Sync again.`);

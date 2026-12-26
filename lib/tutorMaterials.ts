@@ -5,7 +5,7 @@ import type { UploadedSlideAttachment } from "@/components/tutor/NotesUploadPane
 const MAX_FILES = 4;
 /** The same limit the chat route enforces. */
 const MAX_BASE64_CHARS = 3_500_000;
-const MAX_NOTE_CHARS = 20_000;
+const MAX_NOTE_CHARS = 80_000;
 
 const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3);
 
@@ -54,7 +54,7 @@ function addVault(typed: string, files: Array<{ title: string; text: string }>, 
     const head = `${out ? "\n\n" : ""}--- ${f.title} ---\n`;
     const room = MAX_NOTE_CHARS - out.length - head.length;
     if (room < 800) break;
-    const share = Math.min(room, 6000);
+    const share = Math.min(room, 20_000);
     out += head + relevantExcerpt(f.text, words, share).slice(0, share);
   }
   return out;
