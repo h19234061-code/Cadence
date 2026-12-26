@@ -44,6 +44,7 @@ import {
   fetchChatSession,
   fetchWeaknessLogs,
   resetChatSession,
+  saveSessionNotes,
   saveChatSession,
   toggleWeaknessLogResolved,
   updateStudyTaskStatus,
@@ -61,6 +62,7 @@ import {
 } from "@/lib/gems";
 import { withSavedMaterial } from "@/lib/tutorMaterials";
 import { fetchClassFiles } from "@/features/vault/repository";
+import { savedIsNewer, within } from "@/lib/sessionSafety";
 
 function TutorWorkspaceInner() {
   const { user } = useAuth();
@@ -292,8 +294,27 @@ function TutorWorkspaceInner() {
     setErrorBanner(null);
     setAutoSaveToast(null);
 
+    // Show the message at once, before any reading over a slow connection.
+    const pendingMsg: ChatMessageRecord = {
+      id: `msg_u_${Date.now()}`,
+      role: "user",
+      text: trimmed || "Please review the attached class slide(s).",
+      created_at: new Date().toISOString(),
+      attachmentNames: attachments.map((a) => a.name),
+    };
+    setSessionState((prev) => ({ ...prev, messages: [...messages, pendingMsg] }));
+    setComposerText("");
+
+    // Another tab or device may have moved this session on since it was loaded.
+    const latest = user ? await within(fetchChatSession(user.uid, sessionId), 4000) : undefined;
+    const base =
+      latest && savedIsNewer(messages, latest.updated_at)
+        ? { messages: latest.messages_json ?? [], level: latest.current_level, streak: latest.current_streak }
+        : { messages, level: currentLevel, streak: currentStreak };
+
     // Read on each send, so something just saved or deleted is respected.
-    const vault = user && activeCourseId ? await fetchClassFiles(user.uid, activeCourseId) : null;
+    const vault =
+      user && activeCourseId ? await within(fetchClassFiles(user.uid, activeCourseId), 4000) : undefined;
     const saved = user
       ? await withSavedMaterial({
           uid: user.uid,
@@ -310,16 +331,12 @@ function TutorWorkspaceInner() {
     if (saved.unopened.length) setErrorBanner(`Couldn't open: ${saved.unopened.join(", ")}.`);
     const outgoingAttachments = saved.attachments;
     const userMsg: ChatMessageRecord = {
-      id: `msg_u_${Date.now()}`,
-      role: "user",
-      text: trimmed || "Please review the attached class slide(s).",
-      created_at: new Date().toISOString(),
+      ...pendingMsg,
       attachmentNames: outgoingAttachments.map((a) => a.name),
     };
 
-    const optimisticHistory = [...messages, userMsg];
-    setSessionState((prev) => ({ ...prev, messages: optimisticHistory }));
-    setComposerText("");
+    const optimisticHistory = [...base.messages, userMsg];
+    setSessionState((prev) => ({ ...prev, ...base, messages: optimisticHistory }));
     setAttachments([]);
 
     try {
@@ -333,9 +350,9 @@ function TutorWorkspaceInner() {
         body: JSON.stringify({
           gemName: selectedGem.name,
           activeMode: effectiveMode,
-          currentLevel,
-          currentStreak,
-          messages: messages.slice(-40).map((m) => ({ role: m.role, text: m.text.slice(0, 8000) })),
+          currentLevel: base.level,
+          currentStreak: base.streak,
+          messages: base.messages.slice(-40).map((m) => ({ role: m.role, text: m.text.slice(0, 8000) })),
           userMessage: userMsg.text,
           notesText: saved.notesText,
           stageName: stageParam ?? undefined,
@@ -399,7 +416,7 @@ function TutorWorkspaceInner() {
           current_streak: data.streak,
           active_mode: effectiveMode,
           notes_text: notesText,
-          messages_json: finalMessages.slice(-150),
+          messages_json: finalMessages,
           created_at: finalMessages[0]?.created_at ?? now,
           updated_at: now,
         });
@@ -428,7 +445,7 @@ function TutorWorkspaceInner() {
       setErrorBanner(
         err instanceof Error ? err.message : "Failed to get response from Gemini Tutor."
       );
-      setSessionState((prev) => ({ ...prev, messages }));
+      setSessionState((prev) => ({ ...prev, ...base }));
       setComposerText(trimmed);
       setAttachments(attachments);
     } finally {
@@ -537,18 +554,22 @@ function TutorWorkspaceInner() {
     if (!user || loadingSession) return;
     const now = new Date().toISOString();
     try {
-      await saveChatSession(user.uid, {
-        id: sessionId,
-        task_id: taskIdParam,
-        gem_type: selectedGem.name,
-        current_level: currentLevel,
-        current_streak: currentStreak,
-        active_mode: activeMode,
-        notes_text: notesText,
-        messages_json: messages,
-        created_at: messages[0]?.created_at ?? now,
-        updated_at: now,
-      });
+      if (await fetchChatSession(user.uid, sessionId)) {
+        await saveSessionNotes(user.uid, sessionId, notesText);
+      } else {
+        await saveChatSession(user.uid, {
+          id: sessionId,
+          task_id: taskIdParam,
+          gem_type: selectedGem.name,
+          current_level: currentLevel,
+          current_streak: currentStreak,
+          active_mode: activeMode,
+          notes_text: notesText,
+          messages_json: messages,
+          created_at: messages[0]?.created_at ?? now,
+          updated_at: now,
+        });
+      }
       setAutoSaveToast("Notes saved.");
     } catch (err) {
       setErrorBanner(friendlyError(err, "Couldn't save your notes. Please try again."));

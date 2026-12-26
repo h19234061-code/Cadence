@@ -9,6 +9,7 @@ import {
   type DocumentReference,
   type Firestore,
 } from "firebase/firestore";
+import { trimHistory } from "@/lib/sessionSafety";
 import { db } from "@/lib/firebase";
 import { settleWrite } from "@/lib/settleWrite";
 import type { GemName, ParsedWeaknessTag, TutorMode } from "@/lib/gems";
@@ -765,6 +766,7 @@ export async function saveChatSession(
   const now = new Date().toISOString();
   const nextSession: ChatSessionRecord = {
     ...session,
+    messages_json: trimHistory(session.messages_json),
     updated_at: now,
   };
   await settleWrite(setDoc(
@@ -772,6 +774,12 @@ export async function saveChatSession(
     stripUndefined(nextSession as unknown as Record<string, unknown>)
   ));
   return nextSession;
+}
+
+/** Saves only the notes, so an old tab can't overwrite newer messages or your level. */
+export async function saveSessionNotes(uid: string, sessionId: string, notes: string): Promise<void> {
+  const ref = doc(requireDb(), "users", uid, "chat_sessions", sessionId);
+  await settleWrite(updateDoc(ref, { notes_text: notes }));
 }
 
 /**

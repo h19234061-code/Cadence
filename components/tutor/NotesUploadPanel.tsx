@@ -1,5 +1,7 @@
 "use client";
 
+import { extractPages } from "@/features/vault/extract";
+import { splitNotes } from "@/lib/splitNotes";
 import { useRef, useState } from "react";
 import {
   BookOpen,
@@ -118,6 +120,7 @@ export function NotesUploadPanel({
 
     const added: UploadedSlideAttachment[] = [];
     const toSave: UploadToSave[] = [];
+    const longNotes: string[] = [];
     let runningCount = attachments.length;
     let runningBytes = attachments.reduce(
       (sum, att) => sum + Math.floor(att.dataBase64.length * 0.75),
@@ -125,6 +128,29 @@ export function NotesUploadPanel({
     );
 
     for (const file of Array.from(fileList)) {
+      // A large PDF can't be sent whole, so its text is saved to the class as notes.
+      const isPdf = file.type === "application/pdf";
+      if (file.size > MAX_ATTACHMENT_BYTES && isPdf && onSaveUpload && saveTargetLabel) {
+        setInfo(`Reading ${file.name}...`);
+        try {
+          const { parts, cut } = splitNotes((await extractPages(file)).join("\n"));
+          parts.forEach((text, i) =>
+            toSave.push({
+              name: `${file.name.slice(0, 90)} (part ${i + 1} of ${parts.length})`,
+              mimeType: "text/plain",
+              sizeBytes: text.length,
+              text,
+            })
+          );
+          longNotes.push(
+            `${file.name}: saved as text only, without diagrams.${cut ? " The end didn't fit." : ""} Tap Use on a saved part to add it here.`
+          );
+        } catch (err) {
+          setUploadError(`${file.name}: ${err instanceof Error ? err.message : "couldn't be read."}`);
+        }
+        setInfo(null);
+        continue;
+      }
       if (file.size > MAX_ATTACHMENT_BYTES) {
         setUploadError(`${file.name} is over 2.5 MB. Try a smaller file or fewer pages.`);
         continue;
@@ -191,7 +217,7 @@ export function NotesUploadPanel({
       }
       if (savedCount > 0) {
         setInfo(
-          `Saved ${savedCount} ${savedCount === 1 ? "file" : "files"} to ${saveTargetLabel}.`
+          [`Saved ${savedCount} ${savedCount === 1 ? "item" : "items"} to ${saveTargetLabel}.`, ...longNotes].join(" ")
         );
       }
     }
