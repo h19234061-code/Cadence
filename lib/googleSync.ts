@@ -703,6 +703,24 @@ export async function syncGoogleCalendarAndClassroom(
     else tbdImportedCount += 1;
   }
 
+  // Announced exams: clear ones are added now, so study guides can be matched to them.
+  const mentioned: CalendarPick[] = [];
+  for (const m of examMentions({
+    classes: loaded.map(({ gcName, posts }) => ({ courseName: gcName, posts: posts.items })),
+    courses: state.courses,
+    deadlines: state.deadlines,
+    ignoredIds,
+    today,
+  })) {
+    const { eventId, title, dueDate, courseName, sure } = m;
+    if (sure) {
+      await addDeadline(context, state, { eventId, title, dueDate, courseName });
+      importedCount += 1;
+    } else {
+      mentioned.push({ eventId, seriesId: eventId, title, dueDate, calendarName: courseName, fromPost: true });
+    }
+  }
+
   // One row per repeating series, soonest first.
   const picks = new Map<string, CalendarPick>();
   for (const item of unsure.sort((a, b) => a.dueDate.localeCompare(b.dueDate))) {
@@ -749,21 +767,6 @@ export async function syncGoogleCalendarAndClassroom(
       handedIn.has(d.google_event_id ?? "") &&
       state.tasks.some((t) => t.deadline_id === d.id && t.status === "PENDING")
   );
-
-  const mentioned: CalendarPick[] = examMentions({
-    classes: loaded.map(({ gcName, posts }) => ({ courseName: gcName, posts: posts.items })),
-    courses: state.courses,
-    deadlines: state.deadlines,
-    ignoredIds,
-    today,
-  }).map((m) => ({
-    eventId: m.eventId,
-    seriesId: m.eventId,
-    title: m.title,
-    dueDate: m.dueDate,
-    calendarName: m.courseName,
-    fromPost: true,
-  }));
 
   return {
     turnedIn,

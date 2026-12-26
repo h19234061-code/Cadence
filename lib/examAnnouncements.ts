@@ -1,5 +1,5 @@
 import { isStudyGuide } from "@/lib/classify";
-import { extractSchedule } from "@/features/vault/dates";
+import { extractSchedule, findDates } from "@/features/vault/dates";
 
 /** An exam mentioned in an announcement. An empty dueDate means no date could be read. */
 export interface ExamMention {
@@ -7,6 +7,8 @@ export interface ExamMention {
   title: string;
   dueDate: string;
   courseName: string;
+  /** One kind of exam and one clear date, so it can be added without asking. */
+  sure: boolean;
 }
 
 interface Post {
@@ -33,6 +35,8 @@ const KINDS: Array<[string, RegExp]> = [
 ];
 /** Without a date, these read as news about an exam already sat. */
 const AFTERMATH = /\b(grades?|graded|marks?|results?|solutions?|corrected)\b/i;
+/** Changes and denials need a person to read them. */
+const DOUBTFUL = /\b(cancel\w*|postpone\w*|resched\w*|moved|instead|no (?:more )?(?:quiz|test|exam|midterm|final))\b/i;
 const UNDATED_MAX_AGE_MS = 30 * 86_400_000;
 
 /**
@@ -74,12 +78,22 @@ export function examMentions(params: {
             : d.due_date === dueDate && ["EXAM", "FINAL", "QUIZ"].includes(d.type))
       );
       if (planned) continue;
+      const kinds = KINDS.filter(([, p]) => p.test(post.text)).length;
+      const dates = findDates(post.text);
+      const sure =
+        dueDate !== "" &&
+        kinds === 1 &&
+        dates.length === 1 &&
+        !dates[0].unsure &&
+        !DOUBTFUL.test(post.text) &&
+        !AFTERMATH.test(post.text);
       // A later post about the same exam replaces the earlier one.
       found.set(`${name}|${label}|${dueDate}`, {
         eventId,
         title: `${name} ${label}`,
         dueDate,
         courseName,
+        sure,
       });
     }
   }

@@ -8,7 +8,7 @@ const YEAR = "(?:\\s*,?\\s*(20\\d{2}))?";
 
 interface Found { day: number; month: number; year: number | null; unsure: boolean }
 
-function findDates(text: string): Found[] {
+export function findDates(text: string): Found[] {
   const found: Found[] = [];
   const collect = (source: string, read: (m: RegExpMatchArray) => Found) => {
     for (const match of text.matchAll(new RegExp(source, "gi"))) found.push(read(match));
