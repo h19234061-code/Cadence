@@ -1,4 +1,5 @@
 import { isStudyGuide } from "@/lib/classify";
+import { relevantExcerpt } from "@/lib/excerpt";
 import type { CourseRecord, DeadlineRecord } from "@/lib/firestore";
 import { readGeminiKey } from "@/lib/geminiKey";
 import {
@@ -8,25 +9,10 @@ import {
   type MaterialRecord,
 } from "@/lib/materials";
 import { extractPages } from "@/features/vault/extract";
-import { saveVaultItems, setUnrelated } from "@/features/vault/repository";
+import { deletedSources, saveVaultItems, setUnrelated } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
 
-/** The parts of a long file that mention the guide's topics, in their original order. */
-export function relevantExcerpt(text: string, topics: string[], limit: number): string {
-  if (text.length <= limit) return text;
-  const words = topics.join(" ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3);
-  const parts = (text.match(/[\s\S]{1,800}/g) ?? []).map((part, index) => ({
-    part,
-    index,
-    score: words.filter((w) => part.toLowerCase().includes(w)).length,
-  }));
-  return parts
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, Math.floor(limit / 800))
-    .sort((a, b) => a.index - b.index)
-    .map((p) => p.part)
-    .join("\n…\n");
-}
+export { relevantExcerpt };
 
 const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const AUTO = "Auto: ";
@@ -140,6 +126,8 @@ async function readDriveFile(
   const isGoogleText =
     mimeType === "application/vnd.google-apps.document" ||
     mimeType === "application/vnd.google-apps.presentation";
+  // Sheets, Forms and drawings have no plain-text download.
+  if (!isGoogleText && mimeType.startsWith("application/vnd.google-apps.")) return { text: "", stamp };
   const res = await fetch(
     isGoogleText ? `${url}/export?mimeType=text%2Fplain` : `${url}?alt=media&supportsAllDrives=true`,
     init()
@@ -167,6 +155,8 @@ interface Verdict {
 }
 interface Memory {
   guides: Record<string, string[]>;
+  /** Guides that could only be read in part. */
+  partial?: Record<string, boolean>;
   topicsKey: string;
   verdicts: Record<string, Verdict>;
 }
@@ -228,8 +218,8 @@ export async function matchStudyGuides(params: {
   let waiting = false;
   let blocked = false;
 
-  try {
-    for (const { courseName, posts } of classFiles) {
+  for (const { courseName, posts } of classFiles) {
+    try {
       const course = courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
       if (!course) continue;
       const uploaded = materials.filter(
@@ -250,37 +240,51 @@ export async function matchStudyGuides(params: {
         ...posted.map((p) => ({
           id: p.postId,
           deadlineIds: deadlines.filter((d) => d.google_event_id === p.postId).map((d) => d.id),
-          read: async (): Promise<Content> => {
+          read: async (): Promise<Content & { partial?: boolean }> => {
             const parts: string[] = [p.text];
             let inline: Content["inline"];
+            // Links, videos, unreadable files and extra scans all hide topics.
+            let partial = p.hasOther;
             for (const file of p.files) {
               const content = await readDriveFile(file, token);
               parts.push(content.text);
+              if (content.inline ? inline !== undefined : !content.text.trim()) partial = true;
               inline = inline ?? content.inline;
             }
             const text = parts.join("\n").trim();
             // A scanned guide has no text of its own, so send the scan.
-            return inline && text === p.text ? { text: "", inline } : { text };
+            if (inline && text === p.text) return { text: "", inline, partial };
+            return { text, partial: partial || inline !== undefined };
           },
         })),
       ];
       for (const source of sources) {
-        // A guide edited in place keeps its id, so its files' dates are part of the memory key.
-        let id = source.id;
-        for (const file of posted.find((p) => p.postId === source.id)?.files ?? []) {
-          id += (await readDriveFile(file, token, () => true)).stamp;
-        }
-        if (!memory.guides[id]) {
-          const content = await source.read();
-          if (content.text.trim() || content.inline) {
-            const { topics } = await askGemini<{ topics: string[] }>(key, {
-              guide: content.inline ?? { text: content.text },
-            });
-            if (topics.length > 0) memory.guides[id] = topics;
+        try {
+          // A guide edited in place keeps its id, so its files' dates are part of the memory key.
+          let id = source.id;
+          for (const file of posted.find((p) => p.postId === source.id)?.files ?? []) {
+            id += (await readDriveFile(file, token, () => true)).stamp;
           }
+          if (!memory.guides[id]) {
+            const content: Content & { partial?: boolean } = await source.read();
+            if (content.text.trim() || content.inline) {
+              const { topics } = await askGemini<{ topics: string[] }>(key, {
+                guide: content.inline ?? { text: content.text },
+              });
+              if (topics.length > 0) {
+                memory.guides[id] = topics;
+                memory.partial = { ...memory.partial, [id]: Boolean(content.partial) };
+              }
+            }
+          }
+          if (memory.guides[id]) guides.push({ topics: memory.guides[id], deadlineIds: source.deadlineIds });
+          if (!memory.guides[id] || memory.partial?.[id]) allGuidesRead = false;
+        } catch (err) {
+          if (err instanceof Busy) throw err;
+          if (err instanceof Error && err.message === "Drive 403") blocked = true;
+          allGuidesRead = false;
+          unreadable += 1;
         }
-        if (memory.guides[id]) guides.push({ topics: memory.guides[id], deadlineIds: source.deadlineIds });
-        else allGuidesRead = false;
       }
       const topics = guides.flatMap((g) => g.topics);
       if (topics.length === 0) continue;
@@ -332,7 +336,10 @@ export async function matchStudyGuides(params: {
             }))
           );
           if (!saved.ok) throw new Error(saved.error.message);
+          const deleted = await deletedSources(uid);
+          if (!deleted.ok) throw new Error(deleted.error.message);
           for (const unit of drafts) {
+            if (deleted.value.has(`classroom-file:${unit.id}`)) continue;
             let start = 0;
             for (const guide of guides) {
               const own = memory.verdicts[unit.id].topics.some((t) => t >= start && t < start + guide.topics.length);
@@ -418,15 +425,13 @@ export async function matchStudyGuides(params: {
       for (const file of files) note(`classroom-file:${file.id}`, [file.id], false);
       const moved = await setUnrelated(uid, changes);
       if (moved.ok && moved.value > 0) notes.push(` ${moved.value} unrelated item(s) moved to the Vault's Removed list.`);
+    } catch (err) {
+      if (err instanceof Busy) {
+        notes.push(" Gemini's limit was reached: sync again later to continue matching.");
+        break;
+      }
+      notes.push(` ${courseName}: matching stopped early, so sync again to continue.`);
     }
-  } catch (err) {
-    notes.push(
-      err instanceof Busy
-        ? " Gemini's limit was reached: sync again later to continue matching."
-        : err instanceof Error && err.message === "Drive 403"
-          ? " Drive files were blocked: allow Drive access and check the Drive API is on."
-          : " Study guide matching stopped early: sync again to continue."
-    );
   }
 
   return [

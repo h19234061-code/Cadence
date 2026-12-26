@@ -132,6 +132,14 @@ export function deleteFile(uid: string, file: VaultFile): Promise<Result<void>> 
   });
 }
 
+/** Classroom sources the person deleted from the Vault. */
+export function deletedSources(uid: string): Promise<Result<Set<string>>> {
+  return attempt(async (f) => {
+    const gone = (await readIndex(f, uid)).filter((e) => e.removed === "deleted");
+    return new Set(gone.flatMap((e) => (e.externalSourceId ? [e.externalSourceId] : [])));
+  });
+}
+
 /** Puts synced items on the Removed list, or takes them off, by their Classroom source. */
 export function setUnrelated(uid: string, changes: Map<string, boolean>): Promise<Result<number>> {
   return attempt(async (f) => {

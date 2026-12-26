@@ -140,27 +140,34 @@ export default function DeadlinesPage() {
     setErrorBanner(null);
     setStatusBanner(null);
     try {
+      // Saved data, not the screen: another tab or device may have changed the plan.
+      const latest = await fetchDashboardSnapshot(user.uid);
+      const current = latest.deadlines.find((d) => d.id === deadline.id);
+      if (!current) {
+        setErrorBanner("That deadline was removed on another device. Reload to see the latest.");
+        return;
+      }
       const updatedDeadline: DeadlineRecord = {
-        ...deadline,
+        ...current,
         due_date: newDueDate,
         is_tbd: false,
         updated_at: new Date().toISOString(),
       };
-      const nextDeadlines = activeDeadlines
+      const nextDeadlines = latest.deadlines
         .map((d) => (d.id === deadline.id ? updatedDeadline : d))
         .filter((d) => !d.is_tbd && Boolean(d.due_date));
 
-      const rebuilt = rescheduleDeadline(deadline, updatedDeadline, activeTasks, {
+      const rebuilt = rescheduleDeadline(current, updatedDeadline, latest.tasks, {
         today,
         deadlines: nextDeadlines,
-        weaknessLogs: activeWeaknessLogs,
+        weaknessLogs: latest.weaknessLogs,
         profile,
       });
 
       const savedTasks = await syncScheduleChanges({
         uid: user.uid,
-        previousTaskIds: activeTasks.map((t) => t.id),
-        previousTasks: activeTasks,
+        previousTaskIds: latest.tasks.map((t) => t.id),
+        previousTasks: latest.tasks,
         nextTasks: rebuilt.tasks,
         updatedDeadline,
       });
@@ -184,13 +191,20 @@ export default function DeadlinesPage() {
     setErrorBanner(null);
     setStatusBanner(null);
     try {
+      // Saved data, not the screen: another tab or device may have changed the plan.
+      const latest = await fetchDashboardSnapshot(user.uid);
+      const current = latest.deadlines.find((d) => d.id === deadline.id);
+      if (!current) {
+        setErrorBanner("That deadline was removed on another device. Reload to see the latest.");
+        return;
+      }
       const res = await scheduleTbdDeadline({
         uid: user.uid,
-        deadline,
+        deadline: current,
         newDueDate,
-        existingDeadlines: activeDeadlines,
-        existingTasks: activeTasks,
-        weaknessLogs: activeWeaknessLogs,
+        existingDeadlines: latest.deadlines,
+        existingTasks: latest.tasks,
+        weaknessLogs: latest.weaknessLogs,
         today,
         profile,
       });
@@ -213,11 +227,18 @@ export default function DeadlinesPage() {
     setErrorBanner(null);
     setStatusBanner(null);
     try {
+      // Saved data, not the screen: another tab or device may have changed the plan.
+      const latest = await fetchDashboardSnapshot(user.uid);
+      const current = latest.deadlines.find((d) => d.id === deadline.id);
+      if (!current) {
+        setErrorBanner("That deadline was removed on another device. Reload to see the latest.");
+        return;
+      }
       const remainingTasks = await deleteDeadlineAndTasks({
         uid: user.uid,
         deadlineId: deadline.id,
-        existingTasks: activeTasks,
-        existingDeadlines: activeDeadlines,
+        existingTasks: latest.tasks,
+        existingDeadlines: latest.deadlines,
       });
       setDeadlines((prev) => prev.filter((d) => d.id !== deadline.id));
       setTasks(remainingTasks);

@@ -405,6 +405,15 @@ interface CourseWork {
   materials?: ClassMaterial["materials"];
   creationTime?: string;
   dueDate?: { year?: number; month?: number; day?: number };
+  dueTime?: { hours?: number; minutes?: number };
+}
+
+/** Classroom gives the due date and time in UTC. This is the day it falls on for the student. */
+export function classroomDueDate(date: CourseWork["dueDate"], time: CourseWork["dueTime"]): string {
+  const { year, month, day } = date ?? {};
+  if (!year || !month || !day) return "";
+  if (!time) return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return toCalendarDate(new Date(Date.UTC(year, month - 1, day, time.hours ?? 0, time.minutes ?? 0)));
 }
 
 // ---------------------------------------------------------------------- sync
@@ -633,12 +642,8 @@ export async function syncGoogleCalendarAndClassroom(
 
       const cwEventId = cw.id ? `gcw_${cw.id}` : undefined;
       if (cwEventId && ignoredIds.has(cwEventId)) continue;
-      const hasDate = Boolean(cw.dueDate?.year && cw.dueDate?.month && cw.dueDate?.day);
-      const dueDate = hasDate
-        ? `${cw.dueDate!.year}-${String(cw.dueDate!.month).padStart(2, "0")}-${String(
-            cw.dueDate!.day
-          ).padStart(2, "0")}`
-        : "";
+      const dueDate = classroomDueDate(cw.dueDate, cw.dueTime);
+      const hasDate = dueDate !== "";
 
       const ageDays = cw.creationTime
         ? (Date.now() - new Date(cw.creationTime).getTime()) / 86_400_000

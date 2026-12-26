@@ -298,6 +298,7 @@ function TutorWorkspaceInner() {
           deadlineId: activeDeadlineId,
           notesText,
           attachments,
+          query: `${stageParam ?? taskContext?.stageName ?? ""} ${trimmed}`,
         })
       : { notesText, attachments, unopened: [] };
     if (saved.unopened.length) setErrorBanner(`Couldn't open: ${saved.unopened.join(", ")}.`);
@@ -328,7 +329,7 @@ function TutorWorkspaceInner() {
           activeMode: effectiveMode,
           currentLevel,
           currentStreak,
-          messages: messages.map((m) => ({ role: m.role, text: m.text })),
+          messages: messages.slice(-40).map((m) => ({ role: m.role, text: m.text.slice(0, 8000) })),
           userMessage: userMsg.text,
           notesText: saved.notesText,
           stageName: stageParam ?? undefined,
@@ -343,7 +344,13 @@ function TutorWorkspaceInner() {
         }),
       });
 
-      const data = (await response.json()) as ParsedTutorResponse & { error?: string };
+      const data = (await response.json().catch(() => {
+        throw new Error(
+          response.status === 413
+            ? "That message was too big to send. Attach fewer or smaller files."
+            : "The tutor didn't answer properly. Please try again."
+        );
+      })) as ParsedTutorResponse & { error?: string };
       if (!response.ok) {
         if (response.status === 401) {
           clearGeminiKey();
@@ -523,19 +530,23 @@ function TutorWorkspaceInner() {
   const handleSaveNotes = async () => {
     if (!user || loadingSession) return;
     const now = new Date().toISOString();
-    await saveChatSession(user.uid, {
-      id: sessionId,
-      task_id: taskIdParam,
-      gem_type: selectedGem.name,
-      current_level: currentLevel,
-      current_streak: currentStreak,
-      active_mode: activeMode,
-      notes_text: notesText,
-      messages_json: messages,
-      created_at: messages[0]?.created_at ?? now,
-      updated_at: now,
-    });
-    setAutoSaveToast("Notes saved.");
+    try {
+      await saveChatSession(user.uid, {
+        id: sessionId,
+        task_id: taskIdParam,
+        gem_type: selectedGem.name,
+        current_level: currentLevel,
+        current_streak: currentStreak,
+        active_mode: activeMode,
+        notes_text: notesText,
+        messages_json: messages,
+        created_at: messages[0]?.created_at ?? now,
+        updated_at: now,
+      });
+      setAutoSaveToast("Notes saved.");
+    } catch (err) {
+      setErrorBanner(friendlyError(err, "Couldn't save your notes. Please try again."));
+    }
   };
 
   const handleResetSession = async () => {
