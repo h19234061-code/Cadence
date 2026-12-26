@@ -21,6 +21,7 @@ import {
   type StudyTaskRecord,
   type WeaknessLogRecord,
 } from "@/lib/firestore";
+import { UnscheduledPanel } from "@/components/dashboard/UnscheduledPanel";
 import type { GemName } from "@/lib/gems";
 import {
   describeSyncResult,
@@ -481,6 +482,8 @@ export default function DeadlinesPage() {
           ))}
         </div>
       ) : null}
+
+      {user ? <UnscheduledPanel tasks={tasks} deadlines={deadlines} today={today} /> : null}
 
       {!loading && mislabeled.length > 0 ? (
         <button

@@ -430,6 +430,7 @@ export function DeadlinesPostponeSection({
                 (t) =>
                   t.deadline_id === dl.id &&
                   t.status !== "ROLLED_OVER" &&
+                  !t.unscheduled &&
                   t.task_type !== "COLD_REVIEW"
               );
               const completedCount = relatedTasks.filter((t) => t.status === "COMPLETED").length;

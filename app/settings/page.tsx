@@ -167,12 +167,15 @@ export default function SettingsPage() {
         nextTasks: result.tasks,
       });
 
-      const crowded = result.warnings.length;
+      const upcoming = new Set(dated.filter((d) => d.due_date >= today).map((d) => d.id));
+      const crowded = result.tasks.filter(
+        (t) => t.unscheduled && (t.deadline_id === null || upcoming.has(t.deadline_id))
+      ).length;
       setMessage(
         crowded > 0
           ? `Plan rebuilt with the ${profile.label} setting. ${crowded} ${
               crowded === 1 ? "session was" : "sessions were"
-            } too much to fit before their due dates. Check Today and Deadlines.`
+            } too much to fit. Nothing was deleted: see "Doesn't fit" on Today.`
           : `Plan rebuilt with the ${profile.label} setting.`
       );
     } catch (err) {

@@ -86,7 +86,10 @@ beforeEach(() => {
     deadline: { id: p.googleEventId, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
     tasks: p.existingTasks,
   }));
-  mocks.save.mockReset().mockImplementation(async (p) => p.nextTasks);
+  mocks.save.mockReset().mockImplementation(async (p) => {
+    mocks.snap = { ...mocks.snap, tasks: p.nextTasks };
+    return p.nextTasks;
+  });
 });
 
 describe("skip words", () => {

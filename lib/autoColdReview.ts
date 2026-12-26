@@ -68,7 +68,8 @@ export function planAutoColdReviews(params: {
         t.deadline_id === dl.id &&
         !t.is_finals_recall &&
         t.task_type !== "COLD_REVIEW" &&
-        t.status !== "ROLLED_OVER"
+        t.status !== "ROLLED_OVER" &&
+        !t.unscheduled
     );
 
     const byDate = new Map<string, StudyTaskRecord[]>();

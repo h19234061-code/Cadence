@@ -135,8 +135,10 @@ export interface StudyTask {
   level_target: number | null;
   level_units: number;
   is_manual_override: boolean;
-  /** Planned anyway because no day had room under the daily limits. */
+  /** Legacy flag from older plans; cleared whenever the session is re-planned. */
   over_capacity?: boolean;
+  /** Saved but not on any day: it doesn't fit the daily limits before the date it prepares for. */
+  unscheduled?: boolean;
   rolled_over_from: string | null;
   due_date: string | null; // YYYY-MM-DD of linked deadline
   is_finals_recall?: boolean;
@@ -159,6 +161,8 @@ export interface ScheduleEngineOptions {
   idFactory?: () => string;
   /** Defaults to the original "standard" behavior when omitted. */
   profile?: StudyProfile;
+  /** Sessions being regenerated; a new session for the same stage keeps the old id. */
+  replaced?: StudyTask[];
 }
 
 export interface ScheduleResult {
@@ -284,8 +288,10 @@ export function minDate(a: string, b: string): string {
   return diffDays(a, b) <= 0 ? b : a;
 }
 
-export function isEveningTask(task: Pick<StudyTask, "task_type" | "status">): boolean {
-  return task.status !== "ROLLED_OVER" && EVENING_TASK_TYPES.has(task.task_type);
+export function isEveningTask(
+  task: Pick<StudyTask, "task_type" | "status" | "unscheduled">
+): boolean {
+  return !task.unscheduled && task.status !== "ROLLED_OVER" && EVENING_TASK_TYPES.has(task.task_type);
 }
 
 /**
@@ -929,12 +935,28 @@ function compareTaskPriority(a: StudyTask, b: StudyTask): number {
   return a.scheduled_date.localeCompare(b.scheduled_date);
 }
 
+interface DayLoad {
+  taskCount: number;
+  levelUnits: number;
+  rolloverCount: number;
+  minutes: number;
+}
+
+/** Where a stage sits in its deadline's ladder. Lower ranks must be studied first. */
+function stageRank(task: StudyTask): number {
+  const drillDay = /\(Day (\d+)\)/.exec(task.stage_name);
+  if (drillDay) return 100 + Number(drillDay[1]);
+  if (task.stage_name.startsWith("Final Practice Test")) return 1000;
+  return task.level_target ?? 0;
+}
+
 /**
- * Enforces daily cognitive load invariants across all evening tasks:
- * - MAX_TASKS_PER_DAY = 3 evening tasks per date
- * - MAX_LEVELS_PER_DAY = 2 mastery progression levels per date
- * - MAX_ROLLOVER_PER_DAY = 2 rolled-over tasks per date
- * Preserves chronological stage order per deadline and shifts lower-priority overflow forward.
+ * The one allocator behind add, move, rollover and rebuild. It never removes a session:
+ * every task passed in comes back, and one that fits no day is marked `unscheduled`.
+ *
+ * Completed, hand-moved, cold-review and missed sessions stay where they are. Everything else
+ * is placed nearest due date first: each deadline first gets one session, then the rest of its
+ * ladder in level order, never after the date it prepares for.
  */
 export function rebalanceSchedule(
   inputTasks: StudyTask[],
@@ -944,202 +966,285 @@ export function rebalanceSchedule(
     ? toCalendarDate(options.today, options.timeZone)
     : toCalendarDate(new Date(), options.timeZone);
   const deadlineMap = new Map((options.deadlines ?? []).map((d) => [d.id, d]));
-  const warnings: ScheduleWarning[] = [];
-  const maxTasks = options.profile?.maxTasksPerDay ?? MAX_TASKS_PER_DAY;
-  const maxLevels = options.profile?.maxLevelsPerDay ?? MAX_LEVELS_PER_DAY;
-  const maxRollover = options.profile?.maxRolloverPerDay ?? MAX_ROLLOVER_PER_DAY;
-  const maxMinutes = options.profile?.maxMinutesPerDay ?? STUDY_PROFILES.standard.maxMinutesPerDay;
+  const profile = options.profile ?? STUDY_PROFILES.standard;
 
-  const nonEveningOrHistorical: StudyTask[] = [];
-  const pinnedEvening: StudyTask[] = [];
-  const mutableEvening: StudyTask[] = [];
+  const dueOf = (task: StudyTask): string | null => {
+    const deadline = task.deadline_id ? deadlineMap.get(task.deadline_id) : undefined;
+    return deadline?.due_date ? toCalendarDate(deadline.due_date) : task.due_date;
+  };
+  const isAssessment = (task: StudyTask): boolean => {
+    const deadline = task.deadline_id ? deadlineMap.get(task.deadline_id) : undefined;
+    if (deadline) return ASSESSMENT_TYPES.has(deadline.type);
+    return task.task_type === "STUDY" || task.task_type === "FINALS_PREP";
+  };
+  /** Last day a session may sit on. null means no limit. */
+  const latestDay = (task: StudyTask): string | null => {
+    if (task.is_finals_recall) return null;
+    // A weekly review belongs to its own week and does not slide into later ones.
+    if (!task.deadline_id) return addDays(task.scheduled_date, 6);
+    const due = dueOf(task);
+    if (!due) return null;
+    if (isAssessment(task)) return diffDays(today, due) > 0 ? addDays(due, -1) : due;
+    // An overdue project or assignment is still worth finishing.
+    return diffDays(today, due) >= 0 ? due : null;
+  };
+  const examPassed = (task: StudyTask): boolean => {
+    const due = dueOf(task);
+    return Boolean(
+      due && task.deadline_id && !task.is_finals_recall && isAssessment(task) && diffDays(today, due) < 0
+    );
+  };
 
+  const fixed: StudyTask[] = [];
+  const movable: StudyTask[] = [];
   for (const task of inputTasks) {
-    const normalized: StudyTask = {
-      ...task,
-      level_units: getTaskLevelUnits(task),
-    };
-    // Decided again below for every task that can still move.
-    if (normalized.over_capacity && normalized.status === "PENDING" && !normalized.is_manual_override) {
-      normalized.over_capacity = false;
-    }
-    if (!isEveningTask(normalized)) {
-      nonEveningOrHistorical.push(normalized);
-    } else if (normalized.status === "COMPLETED" || normalized.is_manual_override) {
-      pinnedEvening.push(normalized);
-    } else {
-      mutableEvening.push(normalized);
-    }
+    const due = dueOf(task);
+    // A hand-moved session left behind its exam (the exam moved earlier) has to be re-placed.
+    const strandedManual =
+      task.is_manual_override &&
+      !task.is_finals_recall &&
+      task.deadline_id !== null &&
+      due !== null &&
+      diffDays(today, due) >= 0 &&
+      diffDays(due, task.scheduled_date) > 0;
+    const missed = !task.unscheduled && diffDays(task.scheduled_date, today) > 0;
+    const stays =
+      task.task_type === "COLD_REVIEW" ||
+      task.status !== "PENDING" ||
+      missed ||
+      (task.is_manual_override && !strandedManual);
+    (stays ? fixed : movable).push(task);
   }
 
-  interface DayLoad {
-    taskCount: number;
-    levelUnits: number;
-    rolloverCount: number;
-    minutes: number;
-  }
-
-  const dayLoads = new Map<string, DayLoad>();
+  const loads = new Map<string, DayLoad>();
   const getLoad = (date: string): DayLoad => {
-    let load = dayLoads.get(date);
+    let load = loads.get(date);
     if (!load) {
       load = { taskCount: 0, levelUnits: 0, rolloverCount: 0, minutes: 0 };
-      dayLoads.set(date, load);
+      loads.set(date, load);
     }
     return load;
   };
-
-  const addLoad = (date: string, task: StudyTask) => {
+  const addLoad = (date: string, task: StudyTask, sign: 1 | -1 = 1) => {
     const load = getLoad(date);
-    load.taskCount += 1;
-    load.minutes += task.duration_mins;
-    load.levelUnits += getTaskLevelUnits(task);
-    if (task.rolled_over_from) {
-      load.rolloverCount += 1;
-    }
+    load.taskCount += sign;
+    load.minutes += sign * task.duration_mins;
+    load.levelUnits += sign * getTaskLevelUnits(task);
+    if (task.rolled_over_from) load.rolloverCount += sign;
   };
-
-  for (const pinned of pinnedEvening) {
-    addLoad(pinned.scheduled_date, pinned);
-  }
-
   const canPlace = (date: string, task: StudyTask): boolean => {
     const load = getLoad(date);
-    if (load.taskCount + 1 > maxTasks) return false;
-    if (load.minutes + task.duration_mins > maxMinutes) return false;
+    if (load.taskCount + 1 > profile.maxTasksPerDay) return false;
+    if (load.minutes + task.duration_mins > profile.maxMinutesPerDay) return false;
     const units = getTaskLevelUnits(task);
-    if (units > 0 && load.levelUnits + units > maxLevels) return false;
-    if (task.rolled_over_from && load.rolloverCount + 1 > maxRollover) return false;
+    if (units > 0 && load.levelUnits + units > profile.maxLevelsPerDay) return false;
+    if (task.rolled_over_from && load.rolloverCount + 1 > profile.maxRolloverPerDay) return false;
     return true;
   };
-
-  // Track earliest allowed date per deadline so shifted stages never invert chronological order
-  const minDateByDeadline = new Map<string, string>();
-  for (const pinned of pinnedEvening) {
-    if (pinned.deadline_id && !pinned.is_finals_recall) {
-      const prev = minDateByDeadline.get(pinned.deadline_id);
-      if (!prev || diffDays(prev, pinned.scheduled_date) > 0) {
-        minDateByDeadline.set(pinned.deadline_id, pinned.scheduled_date);
-      }
-    }
+  for (const task of fixed) {
+    if (isEveningTask(task)) addLoad(task.scheduled_date, task);
   }
 
-  // Group tasks so each deadline's chronological stages stay together while
-  // higher-priority deadlines always claim slots before lower-priority tasks/overflow.
-  const groupKeyMap = new Map<string, { minPriority: number; dueDate: string }>();
-  const getGroupId = (task: StudyTask): string =>
+  const groupKey = (task: StudyTask): string =>
     task.deadline_id ? `${task.deadline_id}:${task.is_finals_recall ? "recall" : "prep"}` : `solo:${task.id}`;
 
-  for (const task of mutableEvening) {
-    const gid = getGroupId(task);
-    const due = task.due_date ?? "9999-12-31";
-    const existing = groupKeyMap.get(gid);
-    if (!existing) {
-      groupKeyMap.set(gid, { minPriority: task.priority, dueDate: due });
-    } else {
-      existing.minPriority = Math.min(existing.minPriority, task.priority);
-      if (due < existing.dueDate) existing.dueDate = due;
+  interface Group {
+    key: string;
+    tier: number; // 0 deadline prep, 1 weekly review, 2 later recall
+    due: string;
+    priority: number;
+    stages: StudyTask[];
+  }
+  const groups = new Map<string, Group>();
+  for (const task of movable) {
+    const key = groupKey(task);
+    const group = groups.get(key) ?? {
+      key,
+      tier: task.is_finals_recall ? 2 : task.deadline_id ? 0 : 1,
+      due: dueOf(task) ?? "9999-12-31",
+      priority: task.priority,
+      stages: [],
+    };
+    group.priority = Math.min(group.priority, task.priority);
+    group.stages.push(task);
+    groups.set(key, group);
+  }
+  const ordered = Array.from(groups.values()).sort(
+    (a, b) =>
+      a.tier - b.tier || a.due.localeCompare(b.due) || a.priority - b.priority || a.key.localeCompare(b.key)
+  );
+  for (const group of ordered) {
+    group.stages.sort(
+      (a, b) => stageRank(a) - stageRank(b) || a.scheduled_date.localeCompare(b.scheduled_date)
+    );
+  }
+
+  /** The wanted day or the next free one, else the closest free day before it. */
+  const findDay = (task: StudyTask, wanted: string, floor: string, ceiling: string | null): string | null => {
+    if (examPassed(task)) return null;
+    const limit = latestDay(task);
+    const last = limit && ceiling ? minDate(limit, ceiling) : (limit ?? ceiling);
+    if (last && diffDays(floor, last) < 0) return null;
+    let start = maxDate(wanted, floor);
+    if (last) start = minDate(start, last);
+    const forward = last ? diffDays(start, last) : 90;
+    for (let offset = 0; offset <= forward; offset += 1) {
+      const day = addDays(start, offset);
+      if (canPlace(day, task)) return day;
+    }
+    for (let day = addDays(start, -1); diffDays(floor, day) >= 0; day = addDays(day, -1)) {
+      if (canPlace(day, task)) return day;
+    }
+    return null;
+  };
+
+  /** Places a ladder in level order and stops at the first stage with no room. */
+  const placeGroup = (group: Group, early: boolean): Map<string, string> => {
+    const days = new Map<string, string>();
+    const sameLadder = fixed.filter((t) => groupKey(t) === group.key && isEveningTask(t));
+    let previous = today;
+    for (const task of group.stages) {
+      const rank = stageRank(task);
+      let floor = previous;
+      let ceiling: string | null = null;
+      for (const other of sameLadder) {
+        if (stageRank(other) < rank) floor = maxDate(floor, other.scheduled_date);
+        else if (
+          stageRank(other) > rank &&
+          other.status === "PENDING" &&
+          diffDays(today, other.scheduled_date) >= 0
+        ) {
+          ceiling = ceiling ? minDate(ceiling, other.scheduled_date) : other.scheduled_date;
+        }
+      }
+      const day = findDay(task, early ? floor : task.scheduled_date, floor, ceiling);
+      if (!day) break;
+      days.set(task.id, day);
+      addLoad(day, task);
+      previous = day;
+    }
+    return days;
+  };
+  const unplace = (group: Group, days: Map<string, string>) => {
+    for (const task of group.stages) {
+      const day = days.get(task.id);
+      if (day) addLoad(day, task, -1);
+    }
+  };
+
+  // First pass: hold one session for every deadline, so a long ladder can't crowd another out.
+  const held = new Map<string, { day: string; task: StudyTask }>();
+  for (const group of ordered) {
+    if (group.tier !== 0) continue;
+    const alreadyHasOne = fixed.some(
+      (t) => groupKey(t) === group.key && isEveningTask(t) && diffDays(today, t.scheduled_date) >= 0
+    );
+    if (alreadyHasOne) continue;
+    const task = group.stages[0];
+    const day = findDay(task, task.scheduled_date, today, null);
+    if (day) {
+      held.set(group.key, { day, task });
+      addLoad(day, task);
     }
   }
 
-  const ordered = [...mutableEvening].sort((a, b) => {
-    const gidA = getGroupId(a);
-    const gidB = getGroupId(b);
-    if (gidA !== gidB) {
-      const keyA = groupKeyMap.get(gidA)!;
-      const keyB = groupKeyMap.get(gidB)!;
-      if (keyA.minPriority !== keyB.minPriority) return keyA.minPriority - keyB.minPriority;
-      if (keyA.dueDate !== keyB.dueDate) return keyA.dueDate.localeCompare(keyB.dueDate);
-      return gidA.localeCompare(gidB);
-    }
-    const dateCmp = a.scheduled_date.localeCompare(b.scheduled_date);
-    if (dateCmp !== 0) return dateCmp;
-    return (a.level_target ?? 99) - (b.level_target ?? 99);
-  });
-
-  const placed: StudyTask[] = [];
-
-  for (const task of ordered) {
-    const deadline = task.deadline_id ? deadlineMap.get(task.deadline_id) : undefined;
-    const dueDay = task.due_date ?? (deadline ? toCalendarDate(deadline.due_date) : null);
-    const isPreExamBounded =
-      Boolean(dueDay) &&
-      !task.is_finals_recall &&
-      (deadline ? ASSESSMENT_TYPES.has(deadline.type) : task.task_type === "STUDY");
-
-    // Nothing can prepare for an exam that has already happened.
-    if (isPreExamBounded && dueDay && diffDays(today, dueDay) < 0) continue;
-    const maxAllowedDate =
-      isPreExamBounded && dueDay
-        ? diffDays(today, dueDay) > 0 ? addDays(dueDay, -1) : dueDay
-        : null;
-
-    let candidateDate = maxDate(task.scheduled_date, today);
-    if (task.deadline_id && !task.is_finals_recall) {
-      const floorDate = minDateByDeadline.get(task.deadline_id);
-      if (floorDate) {
-        candidateDate = maxDate(candidateDate, floorDate);
+  // Second pass: place each ladder, packing it earlier when the planned days can't hold it.
+  const placedDays = new Map<string, string>();
+  for (const group of ordered) {
+    const hold = held.get(group.key);
+    if (hold) addLoad(hold.day, hold.task, -1);
+    let days = placeGroup(group, false);
+    if (days.size < group.stages.length) {
+      unplace(group, days);
+      const early = placeGroup(group, true);
+      if (early.size > days.size) {
+        days = early;
+      } else {
+        unplace(group, early);
+        days = placeGroup(group, false);
       }
     }
-
-    let placedTask: StudyTask | null = null;
-    const maxLookahead = maxAllowedDate
-      ? Math.max(0, diffDays(candidateDate, maxAllowedDate))
-      : 90;
-
-    for (let offset = 0; offset <= maxLookahead; offset += 1) {
-      const tryDate = addDays(candidateDate, offset);
-      if (canPlace(tryDate, task)) {
-        placedTask = { ...task, scheduled_date: tryDate };
-        addLoad(tryDate, placedTask);
-        break;
-      }
-    }
-
-    // If forward days up to dueDay - 1 are full for a pre-exam task, search backward down to today
-    if (!placedTask && maxAllowedDate) {
-      const searchStart = minDate(candidateDate, maxAllowedDate);
-      const backDays = Math.max(0, diffDays(today, searchStart));
-      for (let back = 1; back <= backDays; back += 1) {
-        const tryDate = addDays(searchStart, -back);
-        const floorDate = task.deadline_id ? minDateByDeadline.get(task.deadline_id) : undefined;
-        if (floorDate && diffDays(floorDate, tryDate) < 0) {
-          break;
-        }
-        if (canPlace(tryDate, task)) {
-          placedTask = { ...task, scheduled_date: tryDate };
-          addLoad(tryDate, placedTask);
-          break;
-        }
-      }
-    }
-
-    // No day has room: leave it out and say so, so no night exceeds the limits.
-    if (!placedTask) {
-      const title = deadline?.title ?? task.stage_name;
-      warnings.push({
-        deadline_id: task.deadline_id ?? task.id,
-        deadline_title: title,
-        code: "TIGHT_SCHEDULE_WARNING",
-        message: `Not planned: "${task.stage_name}" for ${title} doesn't fit your daily limit (${maxTasks} sessions, ${maxMinutes} minutes).`,
-        scheduled_date: candidateDate,
-      });
-      continue;
-    }
-
-    placed.push(placedTask);
-    if (placedTask.deadline_id && !placedTask.is_finals_recall) {
-      minDateByDeadline.set(placedTask.deadline_id, placedTask.scheduled_date);
-    }
+    days.forEach((day, id) => placedDays.set(id, day));
   }
 
-  const allTasks = [...nonEveningOrHistorical, ...pinnedEvening, ...placed].sort((a, b) => {
-    const dateCmp = a.scheduled_date.localeCompare(b.scheduled_date);
-    if (dateCmp !== 0) return dateCmp;
-    return compareTaskPriority(a, b);
+  const moved = movable.map((task): StudyTask => {
+    const day = placedDays.get(task.id);
+    const next: StudyTask = {
+      ...task,
+      level_units: getTaskLevelUnits(task),
+      scheduled_date: day ?? task.scheduled_date,
+    };
+    if (task.over_capacity) next.over_capacity = false;
+    if (!day) next.unscheduled = true;
+    else if (task.unscheduled) next.unscheduled = false;
+    const unchanged =
+      next.scheduled_date === task.scheduled_date &&
+      next.unscheduled === task.unscheduled &&
+      next.over_capacity === task.over_capacity &&
+      next.level_units === task.level_units;
+    return unchanged ? task : next;
   });
 
-  return { tasks: allTasks, warnings };
+  const tasks = [...fixed, ...moved].sort(
+    (a, b) => a.scheduled_date.localeCompare(b.scheduled_date) || compareTaskPriority(a, b)
+  );
+
+  const warnings: ScheduleWarning[] = [];
+  for (const group of ordered) {
+    const left = group.stages.filter(
+      (t) =>
+        !placedDays.has(t.id) &&
+        !examPassed(t) &&
+        (t.deadline_id !== null || diffDays(today, addDays(t.scheduled_date, 6)) >= 0)
+    );
+    if (left.length === 0) continue;
+    const first = left[0];
+    const deadline = first.deadline_id ? deadlineMap.get(first.deadline_id) : undefined;
+    const title = deadline?.title ?? first.stage_name;
+    const nothing =
+      group.tier === 0 &&
+      !tasks.some(
+        (t) => groupKey(t) === group.key && isEveningTask(t) && diffDays(today, t.scheduled_date) >= 0
+      );
+    warnings.push({
+      deadline_id: first.deadline_id ?? first.id,
+      deadline_title: title,
+      code: "TIGHT_SCHEDULE_WARNING",
+      message:
+        `Not planned: ${left.length} session(s) for ${title} don't fit your daily limit ` +
+        `(${profile.maxTasksPerDay} sessions, ${profile.maxMinutesPerDay} minutes, ${profile.maxLevelsPerDay} levels). ` +
+        `They are saved under "Doesn't fit".${nothing ? " It has no study time yet." : ""}`,
+      scheduled_date: first.scheduled_date,
+    });
+  }
+
+  return { tasks, warnings };
+}
+
+/** Gives regenerated sessions the ids of the ones they replace, so history stays attached. */
+function reuseIds(generated: StudyTask[], replaced: StudyTask[]): StudyTask[] {
+  const unused = [...replaced];
+  const matches = new Map<string, StudyTask>();
+  // Drill names carry a day number that shifts between rebuilds, so a second pass ignores it.
+  const kind = (name: string) => (/\(Day \d+\)/.test(name) ? "drill" : name);
+  for (const same of [(name: string) => name, kind]) {
+    for (const task of generated) {
+      if (matches.has(task.id)) continue;
+      const index = unused.findIndex(
+        (old) =>
+          old.deadline_id === task.deadline_id &&
+          old.course_id === task.course_id &&
+          same(old.stage_name) === same(task.stage_name) &&
+          (task.deadline_id !== null ||
+            Math.abs(diffDays(old.scheduled_date, task.scheduled_date)) <= 6)
+      );
+      if (index >= 0) matches.set(task.id, unused.splice(index, 1)[0]);
+    }
+  }
+  return generated.map((task) => {
+    const old = matches.get(task.id);
+    return old ? { ...old, ...task, id: old.id } : task;
+  });
 }
 
 /**
@@ -1155,13 +1260,13 @@ export function buildScheduleForDeadlines(
     : toCalendarDate(new Date(), options.timeZone);
   const existing = options.existingTasks ?? [];
 
-  // A past exam generates nothing new, so its pending recalls must be carried over.
-  const pastIds = new Set(
-    deadlines.filter((d) => diffDays(today, toCalendarDate(d.due_date)) < 0).map((d) => d.id)
+  // Only upcoming deadlines (and weekly reviews) are regenerated. Anything else is carried over.
+  const upcomingIds = new Set(
+    deadlines.filter((d) => diffDays(today, toCalendarDate(d.due_date)) >= 0).map((d) => d.id)
   );
   const preservedTasks = existing.filter(
     (t) =>
-      (t.is_finals_recall && t.deadline_id !== null && pastIds.has(t.deadline_id)) ||
+      (t.deadline_id !== null && !upcomingIds.has(t.deadline_id)) ||
       t.status === "COMPLETED" ||
       t.status === "ROLLED_OVER" ||
       t.is_manual_override ||
@@ -1197,7 +1302,10 @@ export function buildScheduleForDeadlines(
     )
   );
 
-  const balanced = rebalanceSchedule([...preservedTasks, ...generatedTasks], {
+  const preservedIds = new Set(preservedTasks.map((t) => t.id));
+  const replaced = existing.filter((t) => !preservedIds.has(t.id));
+
+  const balanced = rebalanceSchedule([...preservedTasks, ...reuseIds(generatedTasks, replaced)], {
     today,
     timeZone: options.timeZone,
     deadlines,
@@ -1211,8 +1319,8 @@ export function buildScheduleForDeadlines(
 }
 
 /**
- * Plans one new (or newly moved) deadline around the tasks that already exist. Nothing
- * existing is moved, renamed or removed: it only counts toward the daily limits.
+ * Plans one new (or newly moved) deadline together with the sessions that already exist.
+ * Unfinished sessions may move to make room for a nearer deadline; none are removed.
  */
 export function addToSchedule(
   deadline: DeadlineInput,
@@ -1224,29 +1332,25 @@ export function addToSchedule(
     ? toCalendarDate(options.today, options.timeZone)
     : toCalendarDate(new Date(), options.timeZone);
   const profile = options.profile ?? STUDY_PROFILES.standard;
-  // The prefix keeps the pinned copies apart from the new tasks after balancing.
-  const PINNED = "pinned:";
-  const pinned = existing.map((t) => ({ ...t, id: PINNED + t.id, is_manual_override: true }));
   const fresh = generateDeadlineTasks(deadline, { ...options, today, existingTasks: existing });
   const weekly = buildWeeklyReviewTasks(
     courseDeadlines.filter((d) => d.course_id === deadline.course_id),
-    pinned,
+    // Every weekly review already saved counts, so none is planned twice.
+    existing.map((t) => ({ ...t, is_manual_override: true })),
     existing,
     today,
     profile,
     options.idFactory ?? (() => defaultIdFactory("task"))
   );
-  const added = [...fresh.tasks, ...weekly];
-  const balanced = rebalanceSchedule([...pinned, ...added], {
+  const added = reuseIds([...fresh.tasks, ...weekly], options.replaced ?? []);
+  const balanced = rebalanceSchedule([...existing, ...added], {
     today,
     timeZone: options.timeZone,
     deadlines: courseDeadlines,
     profile,
   });
   return {
-    tasks: [...existing, ...balanced.tasks.filter((t) => !t.id.startsWith(PINNED))].sort((a, b) =>
-      a.scheduled_date.localeCompare(b.scheduled_date)
-    ),
+    tasks: balanced.tasks,
     warnings: [...fresh.warnings, ...balanced.warnings],
   };
 }
@@ -1314,6 +1418,7 @@ export function rolloverMissedTasks(
       status: "PENDING",
       is_manual_override: false,
       rolled_over_from: t.scheduled_date,
+      unscheduled: false,
       level_units: getTaskLevelUnits(t),
     }));
 
@@ -1324,22 +1429,8 @@ export function rolloverMissedTasks(
     profile: options.profile,
   });
 
-  const placedIds = new Set(balanced.tasks.map((t) => t.id));
-  const placedCount = rematerialized.filter((t) => placedIds.has(t.id)).length;
-  const warnings = [...balanced.warnings];
-
-  for (const item of rematerialized) {
-    if (!placedIds.has(item.id)) {
-      const dl = item.deadline_id ? deadlineMap.get(item.deadline_id) : undefined;
-      warnings.push({
-        deadline_id: item.deadline_id ?? item.id,
-        deadline_title: dl?.title ?? item.stage_name,
-        code: "ROLLOVER_WARNING",
-        message: `Missed task "${item.stage_name}" from ${item.rolled_over_from} could not be re-scheduled before its deadline under the ${options.profile?.maxRolloverPerDay ?? MAX_ROLLOVER_PER_DAY}/day rollover and ${options.profile?.maxTasksPerDay ?? MAX_TASKS_PER_DAY}/day task caps.`,
-        scheduled_date: today,
-      });
-    }
-  }
+  const newIds = new Set(rematerialized.map((t) => t.id));
+  const placedCount = balanced.tasks.filter((t) => newIds.has(t.id) && !t.unscheduled).length;
 
   return {
     tasks: [...historicalRolled, ...balanced.tasks].sort((a, b) =>
@@ -1347,7 +1438,7 @@ export function rolloverMissedTasks(
     ),
     rolledOverCount: historicalRolled.length,
     placedCount,
-    warnings,
+    warnings: balanced.warnings,
   };
 }
 
@@ -1382,15 +1473,17 @@ export function rescheduleDeadline(
   }
 
   const keptTasks: StudyTask[] = [];
-  let removedCount = 0;
+  const replaced: StudyTask[] = [];
+  // Nothing can be regenerated for a date already past, so keep what is there.
+  const movedToPast = diffDays(today, toCalendarDate(updatedDeadline.due_date)) < 0;
 
   for (const task of allTasks) {
     const belongsToDeadline = task.deadline_id === updatedDeadline.id;
     const isMutablePending =
       belongsToDeadline && task.status === "PENDING" && !task.is_manual_override;
 
-    if (isMutablePending) {
-      removedCount += 1;
+    if (isMutablePending && !movedToPast) {
+      replaced.push(task);
     } else {
       keptTasks.push(task);
     }
@@ -1402,12 +1495,14 @@ export function rescheduleDeadline(
   const planned = addToSchedule(updatedDeadline, mergedDeadlines, keptTasks, {
     ...options,
     today,
+    replaced,
   });
+  const plannedIds = new Set(planned.tasks.map((t) => t.id));
 
   return {
     tasks: planned.tasks,
     preservedCount: keptTasks.length,
-    removedCount,
+    removedCount: replaced.filter((t) => !plannedIds.has(t.id)).length,
     generatedCount: planned.tasks.length - keptTasks.length,
     warnings: planned.warnings,
   };

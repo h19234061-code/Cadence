@@ -10,6 +10,7 @@ export function fitToLimit(tasks: StudyTaskRecord[], minutes: number, today: str
     .filter(
       (t) =>
         t.status === "PENDING" &&
+        !t.unscheduled &&
         (t.scheduled_date === today || (t.task_type === "COLD_REVIEW" && t.scheduled_date < today))
     )
     .sort(

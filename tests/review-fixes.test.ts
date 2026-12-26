@@ -19,18 +19,21 @@ const started = () =>
   );
 
 describe("adding a deadline", () => {
-  it("leaves every existing session exactly as it was", () => {
+  it("keeps finished sessions and every other session's id", () => {
     const existing = started();
     const bio = exam("bio", "2026-12-29");
     const result = addToSchedule(bio, [chem, bio], existing, { today: "2026-12-29" });
-    for (const task of existing) expect(result.tasks).toContain(task);
+    for (const task of existing) {
+      if (task.status === "COMPLETED") expect(result.tasks).toContain(task);
+      else expect(result.tasks.map((t) => t.id)).toContain(task.id);
+    }
     expect(result.tasks.some((t) => t.deadline_id === "bio")).toBe(true);
   });
 
-  it("leaves out sessions that exceed the limits and warns", () => {
+  it("keeps sessions that exceed the limits off the calendar and warns", () => {
     const exams = [1, 2, 3, 4, 5, 6].map((n) => exam(`e${n}`, "2026-12-30"));
     const result = build(exams, { today: "2026-12-25" });
-    expect(result.tasks.filter((t) => !t.is_finals_recall).length).toBeLessThan(30);
+    expect(result.tasks.filter((t) => !t.is_finals_recall && !t.unscheduled).length).toBeLessThan(30);
     expect(result.warnings.some((w) => w.message.startsWith("Not planned"))).toBe(true);
     expect(result.warnings.length).toBeGreaterThan(0);
   });

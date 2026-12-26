@@ -48,6 +48,7 @@ import {
   type StudyTaskRecord,
   type WeaknessLogRecord,
 } from "@/lib/firestore";
+import { UnscheduledPanel } from "@/components/dashboard/UnscheduledPanel";
 import type { GemName } from "@/lib/gems";
 import {
   addDays,
@@ -182,7 +183,10 @@ export default function DailyDashboardPage() {
   const loadingData = Boolean(user) && loadedUid !== user?.uid;
   const activeCourses = useMemo(() => (user ? courses : []), [user, courses]);
   const activeDeadlines = useMemo(() => (user ? deadlines : []), [user, deadlines]);
-  const activeTasks = useMemo(() => (user ? tasks : []), [user, tasks]);
+  const activeTasks = useMemo(
+    () => (user ? tasks.filter((t) => !t.unscheduled) : []),
+    [user, tasks]
+  );
   const activeWeaknessLogs = useMemo(
     () => (user ? weaknessLogs : []),
     [user, weaknessLogs]
@@ -367,7 +371,7 @@ export default function DailyDashboardPage() {
       setTasks(saved);
       setWarnings(result.warnings);
       setStatusBanner(
-        `Moved ${result.rolledOverCount} missed task(s) forward, starting ${effectiveAnchor}.`
+        `Moved ${result.placedCount} of ${result.rolledOverCount} missed task(s) forward, starting ${effectiveAnchor}.`
       );
     } catch (err) {
       setErrorBanner(
@@ -734,6 +738,8 @@ export default function DailyDashboardPage() {
           ))}
         </div>
       ) : null}
+
+      {user ? <UnscheduledPanel tasks={tasks} deadlines={deadlines} today={today} /> : null}
 
       {/* Loading / Auth Gate */}
       {authLoading || loadingData ? (
