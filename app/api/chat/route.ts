@@ -1,4 +1,4 @@
-import { describeGeminiError, isOverloaded } from "@/lib/geminiError";
+import { describeGeminiError, isOverloaded, isTimeout } from "@/lib/geminiError";
 import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from "@/lib/model";
 import { NextResponse } from "next/server";
 import {
@@ -230,14 +230,16 @@ export async function POST(request: Request) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const ask = (name: string) =>
+    // Both time limits together stay under maxDuration, so the app always gets a reply to read.
+    const ask = (name: string, timeout: number) =>
       genAI
         .getGenerativeModel({ model: name, systemInstruction })
         .startChat({ history: [...history] })
-        .sendMessage(userParts);
-    const result = await ask(GEMINI_MODEL).catch((err: unknown) => {
-      if (!isOverloaded(err)) throw err;
-      return ask(GEMINI_FALLBACK_MODEL);
+        .sendMessage(userParts, { timeout });
+    const result = await ask(GEMINI_MODEL, 30_000).catch((err: unknown) => {
+      if (!isOverloaded(err) && !isTimeout(err)) throw err;
+      console.warn("Gemini main model failed, trying the fallback", isTimeout(err) ? "timeout" : "overloaded");
+      return ask(GEMINI_FALLBACK_MODEL, 25_000);
     });
     const rawText = result.response.text();
 
