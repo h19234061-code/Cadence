@@ -96,6 +96,23 @@ describe("study guide matching", () => {
     expect(await run()).toContain("lesson (old .ppt format, save it as .pptx or PDF)");
   });
 
+  it("says why the AI failed and stops asking after two tries", async () => {
+    const base = fetch;
+    let asked = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "/api/study-guide") return base(url, init);
+      asked += 1;
+      return new Response(JSON.stringify({ error: "Google's AI is overloaded right now." }), { status: 502 });
+    });
+    const more = ["gcm_h", "gcm_i"].map((id) => classPost(id, null, "Study guide", "waves", []));
+    const message = await matchStudyGuides({
+      uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines: [],
+      classFiles: [{ courseName: "Physics", posts: [classPost("gcm_g", null, "Study guide", "waves", []), ...more] }],
+    });
+    expect(message).toContain("Matching stopped: Google's AI is overloaded");
+    expect(asked).toBe(2);
+  });
+
   it("saves the guide once, so deleting it sticks", async () => {
     await run();
     mocks.note.mockClear();

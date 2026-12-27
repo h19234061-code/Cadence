@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { GoogleGenerativeAI, type Part } from "@google/generative-ai";
-import { GEMINI_MODEL } from "@/lib/model";
+import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from "@/lib/model";
+import { describeGeminiError, isOverloaded, isTimeout } from "@/lib/geminiError";
+
+export const maxDuration = 60;
 
 interface Body {
   /** Send a guide to get its topics, or topics and items to judge each item. */
@@ -44,11 +47,16 @@ export async function POST(request: Request) {
         { text: `ITEMS:\n${list}` },
       ];
     }
-    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
-      model: GEMINI_MODEL,
-      generationConfig: { responseMimeType: "application/json" },
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const ask = (name: string, timeout: number) =>
+      genAI
+        .getGenerativeModel({ model: name, generationConfig: { responseMimeType: "application/json" } })
+        .generateContent(parts, { timeout });
+    // Each model has its own limit, so the lighter one often works when the main one doesn't.
+    const result = await ask(GEMINI_MODEL, 30_000).catch((err: unknown) => {
+      if (!isOverloaded(err) && !isTimeout(err)) throw err;
+      return ask(GEMINI_FALLBACK_MODEL, 25_000);
     });
-    const result = await model.generateContent(parts);
     const parsed = JSON.parse(result.response.text()) as { topics?: unknown; matches?: unknown };
     if (guide) {
       const found = Array.isArray(parsed.topics)
@@ -58,7 +66,8 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ matches: Array.isArray(parsed.matches) ? parsed.matches : [] });
   } catch (err) {
-    const busy = err instanceof Error && err.message.includes("429");
-    return NextResponse.json({ error: "Gemini couldn't read that." }, { status: busy ? 429 : 502 });
+    const friendly = describeGeminiError(err);
+    console.error("Study guide matching failed", friendly.code, friendly.status);
+    return NextResponse.json({ error: friendly.error }, { status: friendly.status });
   }
 }

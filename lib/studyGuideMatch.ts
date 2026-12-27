@@ -290,6 +290,10 @@ function readMemory(key: string): Memory {
 }
 
 class Busy extends Error {}
+/** Gemini didn't answer. The message is written for the student. */
+class AiFailed extends Error {}
+/** It failed twice in a row, so asking again would only waste time. */
+class AiDown extends Error {}
 
 const SHOWN = 8;
 
@@ -309,10 +313,15 @@ async function askGemini<T>(key: string, body: object): Promise<T> {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-gemini-key": key },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(65_000),
+  }).catch(() => {
+    throw new AiFailed("Google's AI took too long to answer.");
   });
   if (res.status === 429) throw new Busy();
-  if (!res.ok) throw new Error(`Matching ${res.status}`);
+  if (!res.ok) {
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new AiFailed(error ?? `The AI request failed (${res.status}).`);
+  }
   return (await res.json()) as T;
 }
 
@@ -344,6 +353,7 @@ export async function matchStudyGuides(params: {
   const unmatched = new Set<string>();
   let waiting = false;
   let blocked = false;
+  let aiFailures = 0;
   /** Classes where nothing looked like a study guide. */
   const noGuide: string[] = [];
 
@@ -423,6 +433,7 @@ export async function matchStudyGuides(params: {
               const { topics } = await askGemini<{ topics: string[] }>(key, {
                 guide: content.inline ?? { text: content.text },
               });
+              aiFailures = 0;
               if (topics.length > 0) {
                 memory.guides[id] = topics;
                 memory.partial = { ...memory.partial, [id]: Boolean(content.partial) };
@@ -435,7 +446,9 @@ export async function matchStudyGuides(params: {
           if (err instanceof Busy) throw err;
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
           allGuidesRead = false;
-          skipped.set(source.title || "Your uploaded study guide", whyFailed(err));
+          const why = err instanceof AiFailed ? err.message : whyFailed(err);
+          skipped.set(source.title || "Your uploaded study guide", why);
+          if (err instanceof AiFailed && ++aiFailures >= 2) throw new AiDown(why);
         }
       }
       const topics = guides.flatMap((g) => g.topics);
@@ -591,6 +604,10 @@ export async function matchStudyGuides(params: {
     } catch (err) {
       if (err instanceof Busy) {
         notes.push(" Gemini's limit was reached: sync again later to continue matching.");
+        break;
+      }
+      if (err instanceof AiDown) {
+        notes.push(` Matching stopped: ${err.message} Sync again later.`);
         break;
       }
       notes.push(` ${courseName}: matching stopped early, so sync again to continue.`);
