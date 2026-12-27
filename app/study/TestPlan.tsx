@@ -9,19 +9,17 @@ import { fetchMaterials } from "@/lib/materials";
 import { addCards, saveCard } from "@/lib/cardStore";
 import { applyMark, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import Session, { readSession } from "@/app/study/Session";
-import { nextSession, type Session as Planned } from "@/lib/session";
-import { fetchPlan, saveCarded, savePlan, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
+import { isWorksheet, nextSession, type Session as Planned } from "@/lib/session";
+import { cardStart, makeFileCards, partsLeft } from "@/lib/makeCards";
+import { onceAcrossTabs } from "@/lib/lock";
+import { sortRequests, sortWithAi } from "@/lib/sortWithAi";
+import { fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B]";
-/** The most text sent for one set of cards, and the most sets for one file. */
-const PART = 40_000;
-const PARTS = 3;
 /** Files turned into cards before asking, so one visit can't use up your Gemini limit. */
 const PER_VISIT = 5;
-/** Files being made into cards right now, kept when this screen closes and reopens. */
-const making = new Set<string>();
 const COLOURS: Record<TopicMark, [string, string]> = { RED: ["🔴", "Red"], YELLOW: ["🟡", "Yellow"], GREEN: ["🟢", "Green"] };
 
 /** The daily limit you set on the dashboard, or 0 when there isn't one. */
@@ -60,6 +58,8 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
   const [status, setStatus] = useState("Loading your topics…");
   const [run, setRun] = useState(0);
   const [newTopic, setNewTopic] = useState("");
+  const [removing, setRemoving] = useState("");
+  const [sorting, setSorting] = useState(false);
   const [pasted, setPasted] = useState<Record<string, string>>({});
   const sessionKey = `cadence_session_${uid}_${testId}`;
   const [active, setActive] = useState<Planned | null>(() => readSession(sessionKey, today)?.session ?? null);
@@ -89,11 +89,15 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan, where, cards, today, uid]);
 
-  const update = async (next: Plan) => {
+  /** `saved` is the part of the change to write. */
+  const update = async (next: Plan, saved: Partial<Plan>) => {
     planRef.current = next;
     setPlan(next);
-    await savePlan(uid, testId, next).catch(() => setStatus("That change couldn't be saved. Check your connection."));
+    await savePlanChange(uid, testId, saved).catch(() => setStatus("That change couldn't be saved. Check your connection."));
   };
+  const setTopics = (topics: Plan["topics"]) => update({ ...planRef.current, topics }, { topics });
+  const place = (moved: Record<string, string>) =>
+    update({ ...planRef.current, placed: { ...planRef.current.placed, ...moved } }, { placed: moved });
 
   const loadFiles = async () => {
     const result = await fetchClassFiles(uid, courseId);
@@ -111,49 +115,64 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
       if (!alive) return;
       planRef.current = saved ?? { topics: topicsForTest(materials, testId), placed: {}, carded: {} };
       setPlan(planRef.current);
+      if (new URLSearchParams(window.location.search).has("start")) {
+        window.history.replaceState(null, "", window.location.pathname);
+        const own = sortFiles(list, planRef.current);
+        const first = nextSession(
+          planRef.current.topics.map((t) => ({ id: t.id, mark: topicColour(t, cardsRef.current.filter((c) => c.source_id && own.get(c.source_id) === t.id), today) })),
+          planRef.current.done ?? {},
+          today,
+          testDay,
+          dailyMinutes()
+        );
+        setActive((current) => current ?? first);
+      }
       // Keep the topics, unless none were found: a later Sync may find them.
       if (!saved && planRef.current.topics.length > 0) await savePlan(uid, testId, planRef.current);
 
       const where = sortFiles(list, planRef.current);
-      const todo = list.filter(
-        (f) => where.get(f.id) && planRef.current.carded[f.id] !== f.contentHash && !cardsRef.current.some((c) => c.source_id === f.id)
-      );
+      const todo = list.flatMap((file) => {
+        const has = cardsRef.current.some((c) => c.source_id === file.id);
+        const from = where.get(file.id) ? cardStart(planRef.current.carded[file.id], file.contentHash, has) : null;
+        return from === null ? [] : [{ file, from }];
+      });
       if (todo.length > 0 && !geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
-      const waiting = todo.filter((f) => !making.has(f.id));
-      for (const [i, file] of waiting.slice(0, PER_VISIT).entries()) {
+      for (const [i, { file, from }] of todo.slice(0, PER_VISIT).entries()) {
         if (!alive || stopped.current) return setStatus("");
-        if (!takeCardCalls(today, Math.min(PARTS, Math.ceil(file.text.length / PART)))) {
+        if (!takeCardCalls(today, partsLeft(file.text.length, from))) {
           return setStatus(`Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow.`);
         }
-        setStatus(`Making cards ${i + 1} of ${Math.min(PER_VISIT, waiting.length)}: ${file.title}`);
-        const questions = cardsRef.current.map((c) => c.question);
-        const fresh: CardContent[] = [];
-        making.add(file.id);
-        try {
-        for (let at = 0; at < file.text.length && at < PART * PARTS; at += PART) {
-          const res = await fetch("/api/cards", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
-            body: JSON.stringify({ action: "make", count: 8, text: file.text.slice(at, at + PART) }),
-            signal: AbortSignal.timeout(65_000),
-          });
-          const data = (await res.json().catch(() => ({}))) as { cards?: unknown; error?: string };
-          if (!res.ok) throw new Error(data.error ?? "The AI didn't answer.");
-          const part: CardContent[] = cleanCards(data.cards, [...questions, ...fresh.map((c) => c.question)]);
-          fresh.push(...part);
-          // Saved part by part, so a failure later keeps what was made.
-          const added = part.length > 0 ? await addCards(uid, courseId, part, today, file.id) : [];
-          cardsRef.current = [...cardsRef.current, ...added];
-          onAdded(added);
-        }
-        await saveCarded(uid, testId, file.id, file.contentHash);
-        planRef.current = { ...planRef.current, carded: { ...planRef.current.carded, [file.id]: file.contentHash } };
-        } finally {
-          making.delete(file.id);
-        }
+        setStatus(`Making cards ${i + 1} of ${Math.min(PER_VISIT, todo.length)}: ${file.title}`);
+        await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
+          // Another tab may have finished this file since the list was made.
+          const latest = (await fetchPlan(uid, testId))?.carded[file.id];
+          if (latest === file.contentHash) return;
+          await makeFileCards(
+            file,
+            latest?.startsWith(`${file.contentHash}#`) ? Number(latest.split("#")[1]) : from,
+            async (text) => {
+              const res = await fetch("/api/cards", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
+                body: JSON.stringify({ action: "make", count: isWorksheet(file) ? 20 : 8, exact: isWorksheet(file), text }),
+                signal: AbortSignal.timeout(65_000),
+              });
+              const data = (await res.json().catch(() => ({}))) as { cards?: unknown; error?: string };
+              if (!res.ok) throw new Error(data.error ?? "The AI didn't answer.");
+              const part: CardContent[] = cleanCards(data.cards, cardsRef.current.map((c) => c.question));
+              const added = part.length > 0 ? await addCards(uid, courseId, part, today, file.id) : [];
+              cardsRef.current = [...cardsRef.current, ...added];
+              onAdded(added);
+            },
+            async (progress) => {
+              await saveCarded(uid, testId, file.id, progress);
+              planRef.current = { ...planRef.current, carded: { ...planRef.current.carded, [file.id]: progress } };
+            }
+          );
+        });
         if (!alive) return;
       }
-      setStatus(waiting.length > PER_VISIT ? `${waiting.length - PER_VISIT} more files have no cards yet.` : "");
+      setStatus(todo.length > PER_VISIT ? `${todo.length - PER_VISIT} more files have no cards yet.` : "");
     };
     work().catch((err: unknown) => {
       if (alive) setStatus(`${err instanceof Error ? err.message : "Something went wrong."} Your saved cards still work.`);
@@ -174,7 +193,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     if (!result.ok) return setStatus(result.error.message);
     const added = (await loadFiles()).filter((f) => !before.has(f.id));
     if (added.length === 0) return setStatus("Those notes are already saved.");
-    await update({ ...planRef.current, placed: { ...planRef.current.placed, ...Object.fromEntries(added.map((f) => [f.id, topic.id])) } });
+    await place(Object.fromEntries(added.map((f) => [f.id, topic.id])));
     setPasted((p) => ({ ...p, [topic.id]: "" }));
     setRun((n) => n + 1);
   };
@@ -196,6 +215,22 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
   const studiedToday = Object.values(done).includes(today);
   const notStarted = plan.topics.filter((t) => !done[t.id]).length;
 
+  // Files in no topic are never asked about, so say so above the Start button.
+  const unsorted = files.filter((f) => !where.get(f.id));
+  const sortNow = async () => {
+    setSorting(true);
+    try {
+      const moved = await sortWithAi(geminiKey, plan.topics, unsorted);
+      if (Object.keys(moved).length === 0) return setStatus("The AI found no topic for these files. Move them by hand under Unsorted.");
+      await place(moved);
+      setRun((n) => n + 1);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "The files couldn't be sorted.");
+    } finally {
+      setSorting(false);
+    }
+  };
+
   if (active) {
     return (
       <Session
@@ -214,11 +249,9 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
           setActive(null);
         }}
         onRate={(mark) => {
-          void update({
-            ...planRef.current,
-            topics: planRef.current.topics.map((t) => (t.id === active.topicId ? { ...t, rated: { mark, day: today } } : t)),
-            done: { ...planRef.current.done, [active.topicId]: today },
-          });
+          const topics = planRef.current.topics.map((t) => (t.id === active.topicId ? { ...t, rated: { mark, day: today } } : t));
+          const done = { [active.topicId]: today };
+          void update({ ...planRef.current, topics, done: { ...planRef.current.done, ...done } }, { topics, done });
           forgetSession(sessionKey);
           setActive(null);
         }}
@@ -228,6 +261,16 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
 
   return (
     <div className="space-y-3">
+      {unsorted.length > 0 && plan.topics.length > 0 && (
+        <div className={BOX}>
+          <p className="text-sm text-amber-200">{unsorted.length} files are in no topic, so you won’t be asked about them.</p>
+          {geminiKey && (
+            <button className={BUTTON} disabled={sorting} onClick={() => void sortNow()}>
+              {sorting ? "Sorting…" : `Sort them with AI (requests: ${sortRequests(unsorted.length)})`}
+            </button>
+          )}
+        </div>
+      )}
       {upcoming && (
         <div className={BOX}>
           <p className="text-sm text-white">
@@ -258,10 +301,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         const chosen = "mark" in topic ? topic.mark : undefined;
         const mark = topic.id && "name" in topic ? topicColour(topic as Plan["topics"][number], topicCards, today) : null;
         const setMark = (value: TopicMark | null) =>
-          void update({
-            ...planRef.current,
-            topics: planRef.current.topics.map((t) => (t.id !== topic.id ? t : value ? { ...t, mark: value } : { id: t.id, name: t.name, ...(t.rated ? { rated: t.rated } : {}) })),
-          });
+          void setTopics(planRef.current.topics.map((t) => (t.id !== topic.id ? t : value ? { ...t, mark: value } : { id: t.id, name: t.name, ...(t.rated ? { rated: t.rated } : {}) })));
         return (
           <details key={topic.id} className={BOX}>
             <summary className="text-sm text-white">
@@ -276,10 +316,18 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
                   defaultValue={topic.name}
                   onBlur={(e) => {
                     const name = e.target.value.trim();
-                    if (name && name !== topic.name) void update({ ...planRef.current, topics: planRef.current.topics.map((t) => (t.id === topic.id ? { ...t, name } : t)) });
+                    if (name && name !== topic.name) void setTopics(planRef.current.topics.map((t) => (t.id === topic.id ? { ...t, name } : t)));
                   }}
                 />
-                <button className={BUTTON} onClick={() => void update({ ...planRef.current, topics: planRef.current.topics.filter((t) => t.id !== topic.id) })}>Remove</button>
+                <button
+                  className={BUTTON}
+                  onClick={() => {
+                    if (removing !== topic.id) return setRemoving(topic.id);
+                    void setTopics(planRef.current.topics.filter((t) => t.id !== topic.id));
+                  }}
+                >
+                  {removing === topic.id ? "Tap again to remove" : "Remove"}
+                </button>
               </div>
             )}
             {topic.id && (
@@ -300,7 +348,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
                   aria-label={`Topic for ${f.title}`}
                   className="max-w-32 rounded border border-[#27272A] bg-[#09090B] p-1"
                   value={topic.id}
-                  onChange={(e) => void update({ ...planRef.current, placed: { ...planRef.current.placed, [f.id]: e.target.value } })}
+                  onChange={(e) => void place({ [f.id]: e.target.value })}
                 >
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>{g.name}</option>
@@ -334,7 +382,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
           className={BUTTON}
           disabled={!newTopic.trim()}
           onClick={() => {
-            void update({ ...planRef.current, topics: [...planRef.current.topics, { id: `u${Date.now()}`, name: newTopic.trim() }] });
+            void setTopics([...planRef.current.topics, { id: `u${Date.now()}`, name: newTopic.trim() }]);
             setNewTopic("");
           }}
         >

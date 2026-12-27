@@ -5,6 +5,7 @@ import type { VaultFile } from "@/features/vault/types";
 import { deleteCard, saveCard } from "@/lib/cardStore";
 import { dueCards, reviewCard, type CardGrade, type StudyCard, type TopicMark } from "@/lib/cards";
 import { paginate } from "@/lib/excerpt";
+import { readGeminiKey } from "@/lib/geminiKey";
 import { isWorksheet, type Session as Planned, type Step } from "@/lib/session";
 
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-sm text-zinc-100";
@@ -68,6 +69,8 @@ export default function Session({ storageKey, uid, today, session, topic, files,
   const [written, setWritten] = useState(start?.written ?? "");
   const [edit, setEdit] = useState<{ question: string; answer: string } | null>(null);
   const [sure, setSure] = useState("");
+  /** What the AI said about one card's answer. */
+  const [verdict, setVerdict] = useState<{ id: string; text: string } | null>(null);
   const readKey = `cadence_read_${uid}_${session.topicId}`;
   const [page, setPage] = useState(() => {
     try {
@@ -136,12 +139,32 @@ export default function Session({ storageKey, uid, today, session, topic, files,
   const grade = (value: CardGrade) => {
     const reviewed = reviewCard(card, value, today);
     setMessage("");
+    setVerdict(null);
     onChanged([reviewed]);
     setEdit(null);
     setShown(false);
     setWritten("");
     setQueue(value === "MISSED" ? [...list.slice(1), reviewed] : list.slice(1));
     saveCard(uid, reviewed).catch(() => setMessage("A mark couldn't be saved. Check your connection."));
+  };
+
+  const check = async () => {
+    const id = card.id;
+    setVerdict({ id, text: "Checking…" });
+    try {
+      const res = await fetch("/api/cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-gemini-key": readGeminiKey() },
+        body: JSON.stringify({ action: "check", question: card.question, answer: card.answer, typed: written }),
+        signal: AbortSignal.timeout(65_000),
+      });
+      const data = (await res.json()) as { grade?: CardGrade | null; feedback?: string; error?: string };
+      if (!res.ok) throw new Error(data.error);
+      const label = data.grade ? { GOT: "Got it", PARTLY: "Partly", MISSED: "Missed" }[data.grade] : "";
+      setVerdict({ id, text: [label, data.feedback].filter(Boolean).join(": ") });
+    } catch {
+      setVerdict({ id, text: "The AI couldn't check it. Mark it yourself." });
+    }
   };
 
   const saveEdit = () => {
@@ -237,7 +260,9 @@ export default function Session({ storageKey, uid, today, session, topic, files,
                   <button className={BUTTON} onClick={() => grade("GOT")}>Got it</button>
                   <button className={BUTTON} onClick={() => grade("PARTLY")}>Partly</button>
                   <button className={BUTTON} onClick={() => grade("MISSED")}>Missed</button>
+                  {readGeminiKey() && <button className={BUTTON} onClick={() => void check()}>Check with AI</button>}
                 </div>
+                {verdict?.id === card.id && <p role="status" className="text-sm text-zinc-300">{verdict.text}</p>}
               </>
             ) : (
               <button className={BUTTON} disabled={!written.trim()} onClick={() => setShown(true)}>Show key points</button>

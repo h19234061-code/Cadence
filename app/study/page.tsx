@@ -140,16 +140,16 @@ export default function StudyPage() {
     setFeedback("");
   };
 
-  const grade = (value: CardGrade) =>
-    run(async () => {
-      if (!user || !card) return;
-      const next = reviewCard(card, value, today);
-      await saveCard(user.uid, next);
-      setCards((list) => list.map((c) => (c.id === next.id ? next : c)));
-      // A missed card comes round again before the session ends.
-      setQueue(([, ...rest]) => (value === "MISSED" ? [...rest, next] : rest));
-      clearAnswer();
-    });
+  const grade = (value: CardGrade) => {
+    if (!user || !card) return;
+    const next = reviewCard(card, value, today);
+    setMessage("");
+    setCards((list) => list.map((c) => (c.id === next.id ? next : c)));
+    // A missed card comes round again before the session ends.
+    setQueue(([, ...rest]) => (value === "MISSED" ? [...rest, next] : rest));
+    clearAnswer();
+    saveCard(user.uid, next).catch(() => setMessage("A mark couldn't be saved. Check your connection."));
+  };
 
   const remove = (target: StudyCard) =>
     run(async () => {
@@ -208,7 +208,7 @@ export default function StudyPage() {
               <p className="whitespace-pre-wrap rounded-lg bg-[#09090B] p-3 text-sm text-zinc-200">{card.answer}</p>
               <div className="flex flex-wrap gap-2">
                 {GRADES.map(([value, label]) => (
-                  <button key={value} className={BUTTON} disabled={busy} onClick={() => void grade(value)}>{label}</button>
+                  <button key={value} className={BUTTON} disabled={busy} onClick={() => grade(value)}>{label}</button>
                 ))}
                 <button
                   className={BUTTON}
@@ -263,6 +263,8 @@ export default function StudyPage() {
           <button className={`${BUTTON} w-full`} disabled={busy || due.length === 0} onClick={() => { clearAnswer(); setQueue(due); }}>
             {due.length ? `Quick review (${due.length} due cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
           </button>
+          <details className="space-y-3" open={cards.length === 0 || undefined}>
+            <summary className="text-sm text-zinc-300">More tools: make or edit cards</summary>
           <div className={`${BOX} space-y-3`}>
             <h2 className="text-sm font-medium text-white">Make cards</h2>
             {/* A test makes cards from synced files itself, so they are not listed again. */}
@@ -303,6 +305,7 @@ export default function StudyPage() {
               ))}
             </details>
           )}
+          </details>
         </>
       ) : null}
     </div>

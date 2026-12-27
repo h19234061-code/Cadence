@@ -18,8 +18,9 @@ export interface Session {
 const WORKSHEET = /work ?sheet|exercise|practice|problem set|quiz|drill|solved|answer(s| key| sheet)|corrig/i;
 
 /** Worksheets can hold the answers, so their text stays hidden until you've tried them. */
-export function isWorksheet(file: { title: string; materialRole?: string }): boolean {
-  return file.materialRole === "worksheets" || WORKSHEET.test(file.title);
+export function isWorksheet(file: { title: string; materialRole?: string; text?: string }): boolean {
+  const answers = file.text?.match(/^\s*(answer|ans)\s*\d*\s*:/gim)?.length ?? 0;
+  return file.materialRole === "worksheets" || WORKSHEET.test(file.title) || answers >= 2;
 }
 
 interface Topic {

@@ -64,6 +64,11 @@ export async function saveCarded(uid: string, deadlineId: string, fileId: string
   await settleWrite(setDoc(planDoc(uid, deadlineId), { carded: { [fileId]: hash } }, { merge: true }));
 }
 
+/** Writes only these fields. Entries in `placed` and `done` are added to what is already saved. */
+export async function savePlanChange(uid: string, deadlineId: string, change: Partial<TestPlan>) {
+  await settleWrite(setDoc(planDoc(uid, deadlineId), change, { merge: true }));
+}
+
 export async function savePlan(uid: string, deadlineId: string, plan: TestPlan) {
   await settleWrite(setDoc(planDoc(uid, deadlineId), plan));
 }

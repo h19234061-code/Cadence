@@ -679,6 +679,11 @@ export default function DailyDashboardPage() {
         </div>
 
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
+          {!isEmptyWorkspace && (
+            <Link href="/study?start=1" className="rounded-lg bg-white px-4 py-2 text-center text-sm font-medium text-black">
+              Start studying now
+            </Link>
+          )}
           {isEmptyWorkspace ? (
             <button
               type="button"

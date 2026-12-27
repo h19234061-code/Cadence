@@ -3,6 +3,7 @@ import { relevantExcerpt } from "@/lib/excerpt";
 import { setGuideExam, type CourseRecord, type DeadlineRecord } from "@/lib/firestore";
 import { readGeminiKey } from "@/lib/geminiKey";
 import { guideTopics, matchTopics } from "@/lib/guideTopics";
+import { onceAcrossTabs } from "@/lib/lock";
 import { pptText } from "@/lib/pptText";
 import { setSyncProgress } from "@/lib/syncState";
 import {
@@ -355,7 +356,11 @@ export async function matchStudyGuides(params: Parameters<typeof checkClassFiles
   if (running) return " Class files from your last Sync are still being checked.";
   running = true;
   try {
-    return await checkClassFiles(params);
+    let note = " Another tab is already checking your class files.";
+    await onceAcrossTabs("cadence-sync", async () => {
+      note = await checkClassFiles(params);
+    });
+    return note;
   } finally {
     running = false;
   }
