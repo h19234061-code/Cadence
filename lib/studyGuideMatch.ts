@@ -2,6 +2,8 @@ import { isStudyGuide } from "@/lib/classify";
 import { relevantExcerpt } from "@/lib/excerpt";
 import { setGuideExam, type CourseRecord, type DeadlineRecord } from "@/lib/firestore";
 import { readGeminiKey } from "@/lib/geminiKey";
+import { guideTopics, matchTopics } from "@/lib/guideTopics";
+import { setSyncProgress } from "@/lib/syncState";
 import {
   attachMaterialToItem,
   deleteMaterial,
@@ -13,7 +15,7 @@ import {
   type MaterialRecord,
 } from "@/lib/materials";
 import { extractPages, MAX_FILE_BYTES, MAX_OFFICE_BYTES } from "@/features/vault/extract";
-import { deletedSources, saveVaultItems, setUnrelated } from "@/features/vault/repository";
+import { deletedSources, saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
 
 export { relevantExcerpt };
@@ -254,9 +256,8 @@ async function saveGuide(
   }
 }
 
-const BATCH = 8;
-/** New items judged per sync, to stay inside a free Gemini quota. The rest wait for the next one. */
-const PER_SYNC = 48;
+/** Files saved together, so finished work survives a refresh. */
+const BATCH = 5;
 
 interface Verdict {
   stamp: string;
@@ -276,7 +277,7 @@ interface Unit {
   title: string;
   stamp: string;
   text: string;
-  file: boolean;
+  topics: number[];
 }
 
 function readMemory(key: string): Memory {
@@ -292,8 +293,6 @@ function readMemory(key: string): Memory {
 class Busy extends Error {}
 /** Gemini didn't answer. The message is written for the student. */
 class AiFailed extends Error {}
-/** It failed twice in a row, so asking again would only waste time. */
-class AiDown extends Error {}
 
 const SHOWN = 8;
 
@@ -326,9 +325,9 @@ async function askGemini<T>(key: string, body: object): Promise<T> {
 }
 
 /**
- * Takes the topics of every study guide in a class, judges each readable file and post against
- * them, saves matching files for the tutor and Vault, and moves synced items that match nothing
- * to the Vault's Removed list. Returns a sentence for the sync banner.
+ * Saves every readable file of a class that has a study guide to the Vault and to its tests,
+ * sorted by the guide's topics. Gemini is only asked about a guide whose topics can't be read
+ * directly, and nothing waits on it. Returns a sentence for the sync banner.
  */
 export async function matchStudyGuides(params: {
   uid: string;
@@ -341,19 +340,16 @@ export async function matchStudyGuides(params: {
   const { uid, token, today, courses, deadlines, classFiles } = params;
   if (!classFiles.some((c) => c.posts.length > 0)) return " Classroom returned no class posts to check.";
   const key = readGeminiKey();
-  if (!key) return " Add your Gemini key in Settings to match study guides.";
 
   const materials = await fetchMaterials(uid);
   const notes: string[] = [];
-  let budget = PER_SYNC;
   let added = 0;
   /** Files with no usable text, and why. */
   const skipped = new Map<string, string>();
-  /** Files that were read but fit none of the topics. */
-  const unmatched = new Set<string>();
-  let waiting = false;
   let blocked = false;
   let aiFailures = 0;
+  /** Why Gemini stopped being asked. */
+  let aiOff = "";
   /** Classes where nothing looked like a study guide. */
   const noGuide: string[] = [];
 
@@ -378,8 +374,8 @@ export async function matchStudyGuides(params: {
       const remember = () => window.localStorage.setItem(memoryKey, JSON.stringify(memory));
 
       // 1. The topics of each guide.
+      setSyncProgress(`${course.name}: reading the study guide…`);
       const guides: Array<{ topics: string[]; deadlineIds: string[] }> = [];
-      let allGuidesRead = true;
       for (const p of posted) await linkSoleExam(uid, deadlines, p.postId, course.id, today);
       const sources = [
         ...uploaded.map((m) => ({
@@ -429,41 +425,40 @@ export async function matchStudyGuides(params: {
           }
           if (!memory.guides[id]) {
             const content = loaded ?? (await source.read());
-            if (content.text.trim() || content.inline) {
-              const { topics } = await askGemini<{ topics: string[] }>(key, {
-                guide: content.inline ?? { text: content.text },
-              });
-              aiFailures = 0;
-              if (topics.length > 0) {
-                memory.guides[id] = topics;
-                memory.partial = { ...memory.partial, [id]: Boolean(content.partial) };
+            let topics = guideTopics(content.text);
+            if (topics.length === 0 && key && !aiOff && (content.text.trim() || content.inline)) {
+              try {
+                ({ topics } = await askGemini<{ topics: string[] }>(key, {
+                  guide: content.inline ?? { text: content.text },
+                }));
+                aiFailures = 0;
+              } catch (err) {
+                if (err instanceof Busy) aiOff = "Gemini's limit was reached.";
+                else if (!(err instanceof AiFailed)) throw err;
+                else if (++aiFailures >= 2) aiOff = err.message;
+                else skipped.set(source.title || "Your uploaded study guide", `topics not read: ${err.message}`);
+                if (aiOff) skipped.set(source.title || "Your uploaded study guide", `topics not read: ${aiOff}`);
               }
             }
+            if (topics.length > 0) memory.guides[id] = topics;
           }
-          if (memory.guides[id]) guides.push({ topics: memory.guides[id], deadlineIds: source.deadlineIds });
-          if (!memory.guides[id] || memory.partial?.[id]) allGuidesRead = false;
+          // A guide with no topics still gets the class files.
+          guides.push({ topics: memory.guides[id] ?? [], deadlineIds: source.deadlineIds });
         } catch (err) {
-          if (err instanceof Busy) throw err;
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
-          allGuidesRead = false;
-          const why = err instanceof AiFailed ? err.message : whyFailed(err);
-          skipped.set(source.title || "Your uploaded study guide", why);
-          if (err instanceof AiFailed && ++aiFailures >= 2) throw new AiDown(why);
+          skipped.set(source.title || "Your uploaded study guide", whyFailed(err));
+          guides.push({ topics: [], deadlineIds: source.deadlineIds });
         }
       }
       const topics = guides.flatMap((g) => g.topics);
-      if (topics.length === 0) {
-        notes.push(` ${course.name}: found the study guide but got no topics from it.`);
-        continue;
-      }
-      const topicsKey = JSON.stringify(guides);
+      const topicsKey = `v2:${JSON.stringify(guides)}`;
       if (memory.topicsKey !== topicsKey) {
         memory.topicsKey = topicsKey;
         memory.verdicts = {};
       }
       remember();
 
-      // 2. Judge everything new or changed, a few items at a time.
+      // 2. Save every readable file, sorted by topic.
       const guidePosts = new Set(posted.map((p) => p.postId));
       const files = driveFilesOf(
         posts.filter((p) => !guidePosts.has(p.postId)).map((p) => ({
@@ -471,55 +466,40 @@ export async function matchStudyGuides(params: {
           materials: p.files.map((f) => ({ driveFile: { driveFile: { id: f.id, title: f.title } } })),
         }))
       );
-      const links = posts.filter((p) => p.hasOther).length;
-      notes.push(
-        ` ${course.name}: ${topics.length} topics, ${posts.length} posts, ${files.length} attached files to check` +
-          (links > 0 ? `, ${links} posts with links or videos that aren't opened.` : ".")
-      );
+      const past = new Set(deadlines.filter((d) => d.due_date && d.due_date < today).map((d) => d.id));
+      const deleted = await deletedSources(uid);
+      if (!deleted.ok) throw new Error(deleted.error.message);
       const batch: Unit[] = [];
-      const judge = async () => {
+      const flush = async () => {
         if (batch.length === 0) return;
         const units = batch.splice(0);
-        const { matches } = await askGemini<{ matches: Array<{ id?: string; topics?: number[] }> }>(key, {
-          topics,
-          items: units.map((u) => ({ id: u.id, title: u.title, excerpt: relevantExcerpt(u.text, topics, 2400) })),
-        });
-        const drafts: Unit[] = [];
+        const saved = await saveVaultItems(
+          uid,
+          units.map((u) => ({
+            title: u.title,
+            text: u.text,
+            classId: course.id,
+            topic: topics[u.topics[0]] ?? "Unsorted",
+            sourceType: "notes" as const,
+            materialRole: suggestMaterialRole(u.title),
+            visualRefs: [],
+            schedule: null,
+            scope: "",
+            externalSourceId: `classroom-file:${u.id}`,
+          }))
+        );
+        if (!saved.ok) throw new Error(saved.error.message);
         for (const unit of units) {
-          const found = matches.find((m) => m.id === unit.id)?.topics;
-          if (!Array.isArray(found)) continue; // no verdict, so ask again next sync
-          const hits = found.filter((t) => Number.isInteger(t) && t >= 0 && t < topics.length);
-          memory.verdicts[unit.id] = { stamp: unit.stamp, topics: hits };
-          if (unit.file && hits.length > 0) drafts.push(unit);
-        }
-        if (drafts.length > 0) {
-          const saved = await saveVaultItems(
-            uid,
-            drafts.map((u) => ({
-              title: u.title,
-              text: u.text,
-              classId: course.id,
-              topic: u.title,
-              sourceType: "notes" as const,
-              materialRole: suggestMaterialRole(u.title),
-              visualRefs: [],
-              schedule: null,
-              scope: "",
-              externalSourceId: `classroom-file:${u.id}`,
-            }))
-          );
-          if (!saved.ok) throw new Error(saved.error.message);
-          const deleted = await deletedSources(uid);
-          if (!deleted.ok) throw new Error(deleted.error.message);
-          for (const unit of drafts) {
-            if (deleted.value.has(`classroom-file:${unit.id}`)) continue;
+          if (!deleted.value.has(`classroom-file:${unit.id}`)) {
             let start = 0;
             for (const guide of guides) {
-              const own = memory.verdicts[unit.id].topics.some((t) => t >= start && t < start + guide.topics.length);
+              const own = unit.topics.some((t) => t >= start && t < start + guide.topics.length);
               start += guide.topics.length;
-              if (!own) continue;
+              // A file that fits no topic goes to every test, so nothing is left out.
+              if (!own && unit.topics.length > 0) continue;
               for (const deadlineId of guide.deadlineIds) {
                 const name = `${AUTO}${unit.title}`.slice(0, 120);
+                if (past.has(deadlineId)) continue;
                 if (materials.some((m) => m.name === name && m.deadline_ids.includes(deadlineId))) continue;
                 materials.push(
                   await saveNoteMaterial({
@@ -534,27 +514,14 @@ export async function matchStudyGuides(params: {
               }
             }
           }
+          // Remembered only once it's saved, so a failed file is tried again.
+          memory.verdicts[unit.id] = { stamp: unit.stamp, topics: unit.topics };
         }
         remember();
       };
-      const queue = async (unit: Unit) => {
-        budget -= 1;
-        batch.push(unit);
-        if (batch.length === BATCH) await judge();
-      };
 
-      for (const post of posts) {
-        if (guidePosts.has(post.postId) || !post.sourceId) continue;
-        const stamp = `${post.title.length}:${post.text.length}`;
-        if (memory.verdicts[post.postId]?.stamp === stamp) continue;
-        if (budget <= 0) waiting = true;
-        else await queue({ id: post.postId, title: post.title, stamp, text: `${post.title}\n${post.text}`, file: false });
-      }
-      for (const file of files) {
-        if (budget <= 0) {
-          waiting = true;
-          break;
-        }
+      for (const [index, file] of files.entries()) {
+        setSyncProgress(`${course.name}: file ${index + 1} of ${files.length} (${file.title})`);
         let content: Content & { stamp: string };
         try {
           content = await readDriveFile(file, token, (s) => memory.verdicts[file.id]?.stamp === s);
@@ -566,64 +533,43 @@ export async function matchStudyGuides(params: {
         }
         if (memory.verdicts[file.id]?.stamp === content.stamp) continue;
         delete memory.verdicts[file.id];
-        if (!content.text.trim()) skipped.set(file.title, content.why ?? "no text found");
-        else await queue({ id: file.id, title: file.title, stamp: content.stamp, text: content.text.trim(), file: true });
+        const text = content.text.trim();
+        if (!text) {
+          skipped.set(file.title, content.why ?? "no text found");
+          continue;
+        }
+        batch.push({ id: file.id, title: file.title, stamp: content.stamp, text, topics: matchTopics(file.title, text, topics) });
+        if (batch.length === BATCH) await flush();
       }
-      await judge();
-      for (const file of files) {
-        if (memory.verdicts[file.id]?.topics.length === 0) unmatched.add(file.title);
-      }
+      await flush();
 
-      const covered = new Set(Object.values(memory.verdicts).flatMap((v) => v.topics));
-      const missing = topics.filter((_, i) => !covered.has(i));
-      if (!waiting && missing.length > 0) notes.push(` ${course.name}: nothing found for ${missing.slice(0, 5).join(", ")}.`);
-
-      // 3. Remove only when every guide was read and no upcoming test is without one.
-      const bare = deadlines.find(
-        (d) =>
-          d.course_id === course.id &&
-          TEST_TYPES.has(d.type) &&
-          (!d.due_date || d.due_date >= today) &&
-          !guides.some((g) => g.deadlineIds.includes(d.id))
+      const saved = files.flatMap((f) => memory.verdicts[f.id] ?? []);
+      const unsorted = saved.filter((v) => v.topics.length === 0).length;
+      const links = posts.filter((p) => p.hasOther).length;
+      notes.push(
+        ` ${course.name}: ${topics.length} topics, ${saved.length} of ${files.length} files saved` +
+          (unsorted > 0 ? ` (${unsorted} unsorted)` : "") +
+          (links > 0 ? `; ${links} posts have links or videos that aren't opened.` : ".")
       );
-      if (bare) notes.push(` ${course.name}: nothing removed until "${bare.title}" has a study guide.`);
-
-      const verdictOf = (id: string) => memory.verdicts[id]?.topics;
-      const changes = new Map<string, boolean>();
-      const note = (source: string, ids: string[], unknown: boolean) => {
-        if (ids.some((id) => (verdictOf(id)?.length ?? 0) > 0)) changes.set(source, false);
-        else if (!bare && allGuidesRead && !unknown && ids.every((id) => verdictOf(id))) changes.set(source, true);
-      };
-      for (const post of posts) {
-        if (guidePosts.has(post.postId) || !post.sourceId) continue;
-        note(post.sourceId, [post.postId, ...post.files.map((f) => f.id)], post.hasOther);
-      }
-      for (const file of files) note(`classroom-file:${file.id}`, [file.id], false);
-      const moved = await setUnrelated(uid, changes);
-      if (moved.ok && moved.value > 0) notes.push(` ${moved.value} unrelated item(s) moved to the Vault's Removed list.`);
+      const covered = new Set(saved.flatMap((v) => v.topics));
+      const missing = topics.filter((_, i) => !covered.has(i));
+      if (missing.length > 0) notes.push(` ${course.name}: nothing sorted under ${missing.slice(0, 5).join(", ")}.`);
     } catch (err) {
-      if (err instanceof Busy) {
-        notes.push(" Gemini's limit was reached: sync again later to continue matching.");
-        break;
-      }
-      if (err instanceof AiDown) {
-        notes.push(` Matching stopped: ${err.message} Sync again later.`);
-        break;
-      }
-      notes.push(` ${courseName}: matching stopped early, so sync again to continue.`);
+      const why = err instanceof Error ? ` ${err.message}` : "";
+      notes.push(` ${courseName}: stopped early, so sync again to continue.${why}`);
     }
   }
+  setSyncProgress("");
 
   return [
     added > 0 ? ` Added ${added} class file(s) to the tutor's material.` : "",
     ...notes,
+    aiOff ? ` Gemini wasn't available (${aiOff}) Your files were still checked.` : "",
     noGuide.length > 0 ? ` No study guide found in: ${listNames(noGuide)}.` : "",
     blocked ? " Some Drive files were blocked: allow Drive access and check the Drive API is on." : "",
     skipped.size > 0
       ? ` Skipped ${skipped.size} file(s): ${listNames(Array.from(skipped, ([name, why]) => `${name} (${why})`))}.`
       : "",
-    unmatched.size > 0 ? ` Read, but not matched to your topics: ${listNames([...unmatched])}.` : "",
-    waiting ? " More items are waiting: sync again to continue." : "",
     " Class file check finished.",
   ].join("");
 }

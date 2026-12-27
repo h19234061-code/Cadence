@@ -40,3 +40,23 @@ export function useLastSynced(uid: string | undefined): string | null {
   );
   return value || null;
 }
+
+const PROGRESS = "cadence-sync-progress";
+let progress = "";
+
+/** The file Sync is reading right now, or "" when it isn't reading any. */
+export function setSyncProgress(text: string) {
+  progress = text;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(PROGRESS));
+}
+
+export function useSyncProgress(): string {
+  return useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener(PROGRESS, onChange);
+      return () => window.removeEventListener(PROGRESS, onChange);
+    },
+    () => progress,
+    () => ""
+  );
+}

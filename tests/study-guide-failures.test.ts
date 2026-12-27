@@ -109,8 +109,22 @@ describe("study guide matching", () => {
       uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines: [],
       classFiles: [{ courseName: "Physics", posts: [classPost("gcm_g", null, "Study guide", "waves", []), ...more] }],
     });
-    expect(message).toContain("Matching stopped: Google's AI is overloaded");
+    expect(message).toContain("Gemini wasn't available (Google's AI is overloaded");
     expect(asked).toBe(2);
+  });
+
+  it("saves and sorts files without Gemini when the guide names its topics", async () => {
+    let asked = 0;
+    const base = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/study-guide") asked += 1;
+      if (url.includes("/guide") && !url.includes("fields=")) return new Response("Topic 2: Naming Compounds; Topic 3: Waves");
+      return base(url, init);
+    });
+    const message = await run();
+    expect(asked).toBe(0);
+    expect(message).toContain("2 topics, 1 of 1 files saved (1 unsorted)");
+    expect(savedNames()).toContain("Auto: lesson");
   });
 
   it("saves the guide once, so deleting it sticks", async () => {

@@ -41,7 +41,7 @@ import {
   type ScheduleWarning,
 } from "@/lib/scheduler";
 import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
-import { markSynced, useLastSynced } from "@/lib/syncState";
+import { markSynced, useLastSynced, useSyncProgress } from "@/lib/syncState";
 import { useTodayIsoDate } from "@/lib/useToday";
 
 function startWindows(profile: StudyProfile) {
@@ -93,6 +93,7 @@ export default function DeadlinesPage() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<ScheduleWarning[]>([]);
+  const syncProgress = useSyncProgress();
   const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
   const profile = getStudyProfile(profileId);
@@ -462,7 +463,9 @@ export default function DeadlinesPage() {
 
       {statusBanner ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-[#27272A] bg-[#111114] px-4 py-3 text-xs text-zinc-200">
-          <span>{statusBanner}</span>
+          <span>
+            {statusBanner} {syncProgress}
+          </span>
           <button
             type="button"
             onClick={() => setStatusBanner(null)}

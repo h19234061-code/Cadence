@@ -21,7 +21,7 @@ import {
   syncGoogleCalendarAndClassroom,
 } from "@/lib/googleSync";
 import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
-import { markSynced, useLastSynced } from "@/lib/syncState";
+import { markSynced, useLastSynced, useSyncProgress } from "@/lib/syncState";
 import { tutorHrefForTask } from "@/lib/taskLinks";
 import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
@@ -84,6 +84,7 @@ export default function DailyDashboardPage() {
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [postponingId, setPostponingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const syncProgress = useSyncProgress();
   const [syncing, setSyncing] = useState(false);
   const [profileId, setProfileId] = useState<StudyProfileId>(DEFAULT_STUDY_PROFILE_ID);
   const profile = getStudyProfile(profileId);
@@ -713,7 +714,9 @@ export default function DailyDashboardPage() {
       {/* Live Status / Warning / Error Banners */}
       {statusBanner ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-[#27272A] bg-[#111114] px-4 py-3 text-xs text-zinc-200">
-          <span>{statusBanner}</span>
+          <span>
+            {statusBanner} {syncProgress}
+          </span>
           <button
             type="button"
             onClick={() => setStatusBanner(null)}
