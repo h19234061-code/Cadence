@@ -10,6 +10,8 @@ describe("topic colours", () => {
     const answered = (...grades: CardGrade[]) => grades.map((last, i) => card(String(i), { last }));
     expect(markFromCards(answered("GOT", "GOT"))).toBeNull();
     expect(markFromCards(answered("GOT", "GOT", "GOT"))).toBe("GREEN");
+    const unanswered = [1, 2, 3, 4].map((i) => card(`n${i}`));
+    expect(markFromCards([...answered("GOT", "GOT", "GOT"), ...unanswered])).toBe("YELLOW");
     expect(markFromCards(answered("GOT", "PARTLY", "MISSED"))).toBe("YELLOW");
     expect(markFromCards(answered("MISSED", "MISSED", "GOT"))).toBe("RED");
   });

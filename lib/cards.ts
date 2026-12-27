@@ -46,7 +46,9 @@ export function markFromCards(cards: StudyCard[]): TopicMark | null {
   const answered = cards.filter((c) => c.last);
   if (answered.length < 3) return null;
   const score = answered.reduce((sum, c) => sum + (c.last === "GOT" ? 1 : c.last === "PARTLY" ? 0.5 : 0), 0) / answered.length;
-  return score >= 0.8 ? "GREEN" : score >= 0.5 ? "YELLOW" : "RED";
+  // A few good answers out of many cards don't make a topic green.
+  if (score >= 0.8) return answered.length * 2 >= cards.length ? "GREEN" : "YELLOW";
+  return score >= 0.5 ? "YELLOW" : "RED";
 }
 
 const ORDER: TopicMark[] = ["RED", "YELLOW", "GREEN"];
@@ -98,4 +100,20 @@ export function cleanCards(value: unknown, existing: string[] = []): CardContent
     out.push(card);
   }
   return out;
+}
+
+/** AI requests that automatic card making may use in one day. */
+export const DAILY_CARD_CALLS = 20;
+
+/** Counts them on this device. False, and nothing counted, when `calls` more would pass the limit. */
+export function takeCardCalls(day: string, calls: number): boolean {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem("cadence_card_calls") ?? "null") as { day: string; used: number } | null;
+    const used = saved?.day === day ? saved.used : 0;
+    if (used + calls > DAILY_CARD_CALLS) return false;
+    window.localStorage.setItem("cadence_card_calls", JSON.stringify({ day, used: used + calls }));
+  } catch {
+    // Storage is blocked: the limit of files per visit still applies.
+  }
+  return true;
 }

@@ -564,6 +564,11 @@ async function checkClassFiles(params: {
             (s) => memory.verdicts[file.id]?.stamp === s || memory.unreadable?.[file.id]?.stamp === s
           );
         } catch (err) {
+          // An expired sign-in would fail every remaining file, so stop and say so.
+          if (err instanceof Error && err.message === "Drive 401") {
+            await flush();
+            throw new Error("Your Google sign-in expired.");
+          }
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
           delete memory.verdicts[file.id];
           skip(file.title, whyFailed(err));

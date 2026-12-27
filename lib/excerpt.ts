@@ -14,3 +14,16 @@ export function relevantExcerpt(text: string, topics: string[], limit: number): 
     .map((p) => p.part)
     .join("\n…\n");
 }
+
+/** A long text cut into readable parts at line breaks. Nothing is left out. */
+export function paginate(text: string, size: number): string[] {
+  const pages: string[] = [];
+  for (let at = 0; at < text.length; ) {
+    let end = Math.min(text.length, at + size);
+    const line = end < text.length ? text.lastIndexOf("\n", end) : -1;
+    if (line > at + size / 2) end = line + 1;
+    pages.push(text.slice(at, end));
+    at = end;
+  }
+  return pages;
+}

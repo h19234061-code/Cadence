@@ -245,9 +245,6 @@ export default function StudyPage() {
         </div>
       ) : courseId && cardsFor === courseId ? (
         <>
-          <button className={`${BUTTON} w-full`} disabled={busy || due.length === 0} onClick={() => { clearAnswer(); setQueue(due); }}>
-            {due.length ? `Start session (${due.length} cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
-          </button>
           {test && test.course_id === courseId && (
             <TestPlan
               key={test.id}
@@ -260,11 +257,16 @@ export default function StudyPage() {
               cards={cards}
               onAdded={(added) => setCards((list) => [...list.filter((c) => !added.some((n) => n.id === c.id)), ...added])}
               onChanged={(changed) => setCards((list) => list.map((c) => changed.find((n) => n.id === c.id) ?? c))}
+              onDeleted={(id) => setCards((list) => list.filter((c) => c.id !== id))}
             />
           )}
+          <button className={`${BUTTON} w-full`} disabled={busy || due.length === 0} onClick={() => { clearAnswer(); setQueue(due); }}>
+            {due.length ? `Quick review (${due.length} due cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
+          </button>
           <div className={`${BOX} space-y-3`}>
             <h2 className="text-sm font-medium text-white">Make cards</h2>
-            {materials.map((m) => (
+            {/* A test makes cards from synced files itself, so they are not listed again. */}
+            {materials.filter((m) => !test || !m.name.startsWith("Auto: ")).map((m) => (
               <button
                 key={m.id}
                 className={`${BUTTON} block w-full text-left`}

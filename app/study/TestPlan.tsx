@@ -7,7 +7,7 @@ import type { VaultFile } from "@/features/vault/types";
 import { suggestMaterialRole } from "@/features/vault/roles";
 import { fetchMaterials } from "@/lib/materials";
 import { addCards, saveCard } from "@/lib/cardStore";
-import { applyMark, cleanCards, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
+import { applyMark, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import Session, { readSession } from "@/app/study/Session";
 import { nextSession, type Session as Planned } from "@/lib/session";
 import { fetchPlan, saveCarded, savePlan, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
@@ -51,9 +51,10 @@ interface Props {
   cards: StudyCard[];
   onAdded: (added: StudyCard[]) => void;
   onChanged: (changed: StudyCard[]) => void;
+  onDeleted: (id: string) => void;
 }
 
-export default function TestPlan({ uid, testId, testDay, courseId, today, geminiKey, cards, onAdded, onChanged }: Props) {
+export default function TestPlan({ uid, testId, testDay, courseId, today, geminiKey, cards, onAdded, onChanged, onDeleted }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [status, setStatus] = useState("Loading your topics…");
@@ -121,6 +122,9 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
       const waiting = todo.filter((f) => !making.has(f.id));
       for (const [i, file] of waiting.slice(0, PER_VISIT).entries()) {
         if (!alive || stopped.current) return setStatus("");
+        if (!takeCardCalls(today, Math.min(PARTS, Math.ceil(file.text.length / PART)))) {
+          return setStatus(`Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow.`);
+        }
         setStatus(`Making cards ${i + 1} of ${Math.min(PER_VISIT, waiting.length)}: ${file.title}`);
         const questions = cardsRef.current.map((c) => c.question);
         const fresh: CardContent[] = [];
@@ -204,6 +208,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         topicCards={cardsIn(active.topicId)}
         testCards={plan.topics.flatMap((t) => cardsIn(t.id))}
         onChanged={onChanged}
+        onDeleted={onDeleted}
         onClose={() => {
           forgetSession(sessionKey);
           setActive(null);

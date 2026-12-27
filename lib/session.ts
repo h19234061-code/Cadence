@@ -14,6 +14,14 @@ export interface Session {
   steps: Array<{ step: Step; minutes: number }>;
 }
 
+// Not a bare "solutions": that is also a chemistry topic.
+const WORKSHEET = /work ?sheet|exercise|practice|problem set|quiz|drill|solved|answer(s| key| sheet)|corrig/i;
+
+/** Worksheets can hold the answers, so their text stays hidden until you've tried them. */
+export function isWorksheet(file: { title: string; materialRole?: string }): boolean {
+  return file.materialRole === "worksheets" || WORKSHEET.test(file.title);
+}
+
 interface Topic {
   id: string;
   mark: TopicMark | null;
