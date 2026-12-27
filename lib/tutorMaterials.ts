@@ -3,6 +3,8 @@ import { loadMaterialFile, materialsForItem, type MaterialRecord } from "@/lib/m
 import type { UploadedSlideAttachment } from "@/components/tutor/NotesUploadPanel";
 
 const MAX_FILES = 4;
+/** How saved study guides are named (see lib/studyGuideMatch.ts). */
+const GUIDE = "Auto: Study guide - ";
 /** The same limit the chat route enforces. */
 const MAX_BASE64_CHARS = 3_500_000;
 const MAX_NOTE_CHARS = 80_000;
@@ -23,7 +25,14 @@ function addNotes(typed: string, materials: MaterialRecord[], attached: Material
       return { m, own: own.has(m.id), score: words.filter((w) => body.includes(w)).length };
     })
     .filter((n) => n.own || (n.m.name.startsWith("Auto: ") && n.score > 0))
-    .sort((a, b) => b.score - a.score || Number(b.own) - Number(a.own));
+    // The test's own study guide goes first, and another test's guide stays out.
+    .filter((n) => n.own || !n.m.name.startsWith(GUIDE))
+    .sort(
+      (a, b) =>
+        Number(b.m.name.startsWith(GUIDE)) - Number(a.m.name.startsWith(GUIDE)) ||
+        b.score - a.score ||
+        Number(b.own) - Number(a.own)
+    );
   let out = typed;
   const seen = new Set<string>();
   for (const { m } of ranked) {

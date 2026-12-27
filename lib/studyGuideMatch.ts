@@ -1,10 +1,14 @@
 import { isStudyGuide } from "@/lib/classify";
 import { relevantExcerpt } from "@/lib/excerpt";
-import type { CourseRecord, DeadlineRecord } from "@/lib/firestore";
+import { setGuideExam, type CourseRecord, type DeadlineRecord } from "@/lib/firestore";
 import { readGeminiKey } from "@/lib/geminiKey";
 import {
+  attachMaterialToItem,
+  deleteMaterial,
   fetchMaterials,
   loadMaterialFile,
+  MATERIAL_MAX_NOTE_CHARS,
+  saveFileMaterial,
   saveNoteMaterial,
   type MaterialRecord,
 } from "@/lib/materials";
@@ -153,6 +157,72 @@ export function guideDeadlineIds(deadlines: DeadlineRecord[], postId: string): s
     .flatMap((d) => [d.id, ...(d.covers_deadline_id ? [d.covers_deadline_id] : [])]);
   return [...new Set(ids)].filter((id) => deadlines.some((d) => d.id === id));
 }
+export const GUIDE_PREFIX = `${AUTO}Study guide - `;
+
+/**
+ * Links a guide nobody has picked a test for when its class has exactly one upcoming test.
+ * A test you cleared yourself is stored as null, so it stays cleared.
+ */
+async function linkSoleExam(uid: string, deadlines: DeadlineRecord[], postId: string, courseId: string, today: string) {
+  const guide = deadlines.find((d) => d.google_event_id === postId);
+  if (!guide || guide.covers_deadline_id !== undefined || TEST_TYPES.has(guide.type)) return;
+  const tests = deadlines.filter(
+    (d) => d.course_id === courseId && TEST_TYPES.has(d.type) && Boolean(d.due_date) && d.due_date! >= today
+  );
+  if (tests.length !== 1) return;
+  await setGuideExam(uid, guide.id, tests[0].id);
+  guide.covers_deadline_id = tests[0].id;
+}
+
+/** Saves the guide itself to each of its tests, so the tutor gets it without an upload. */
+async function saveGuide(
+  uid: string,
+  courseId: string,
+  title: string,
+  content: Content,
+  deadlineIds: string[],
+  materials: MaterialRecord[]
+): Promise<void> {
+  const text = content.text.trim();
+  const name = `${GUIDE_PREFIX}${title}`.slice(0, 110);
+  const parts: Array<{ name: string; text: string }> = [];
+  for (let at = 0; at < text.length && parts.length < 4; at += MATERIAL_MAX_NOTE_CHARS) {
+    parts.push({
+      name: parts.length ? `${name} (${parts.length + 1})` : name,
+      text: text.slice(at, at + MATERIAL_MAX_NOTE_CHARS),
+    });
+  }
+  // A scanned guide has no text, so keep the scan.
+  const scan = parts.length === 0 ? content.inline : undefined;
+  for (const part of scan ? [{ name, text: "" }] : parts) {
+    let saved = materials.find((m) => m.name === part.name && m.course_id === courseId);
+    // The teacher edited the guide: replace the old copy.
+    if (saved && saved.kind === "note" && saved.text !== part.text.trim()) {
+      await deleteMaterial(uid, saved);
+      materials.splice(materials.indexOf(saved), 1);
+      saved = undefined;
+    }
+    for (const deadlineId of deadlineIds) {
+      if (saved) {
+        if (saved.deadline_ids.includes(deadlineId)) continue;
+        await attachMaterialToItem(uid, saved.id, deadlineId);
+        saved.deadline_ids.push(deadlineId);
+        continue;
+      }
+      const base = { uid, courseId, deadlineId, name: part.name };
+      saved = scan
+        ? await saveFileMaterial({
+            ...base,
+            mimeType: scan.mimeType,
+            sizeBytes: Math.floor((scan.data.length * 3) / 4),
+            dataBase64: scan.data,
+          })
+        : await saveNoteMaterial({ ...base, text: part.text });
+      materials.push(saved);
+    }
+  }
+}
+
 const BATCH = 8;
 /** New items judged per sync, to stay inside a free Gemini quota. The rest wait for the next one. */
 const PER_SYNC = 48;
@@ -163,6 +233,8 @@ interface Verdict {
 }
 interface Memory {
   guides: Record<string, string[]>;
+  /** Guide and test pairs already saved, so one you delete stays deleted. */
+  saved?: Record<string, boolean>;
   /** Guides that could only be read in part. */
   partial?: Record<string, boolean>;
   topicsKey: string;
@@ -243,10 +315,17 @@ export async function matchStudyGuides(params: {
       // 1. The topics of each guide.
       const guides: Array<{ topics: string[]; deadlineIds: string[] }> = [];
       let allGuidesRead = true;
+      for (const p of posted) await linkSoleExam(uid, deadlines, p.postId, course.id, today);
       const sources = [
-        ...uploaded.map((m) => ({ id: m.id, deadlineIds: m.deadline_ids, read: () => readMaterial(uid, m) })),
+        ...uploaded.map((m) => ({
+          id: m.id,
+          title: "",
+          deadlineIds: m.deadline_ids,
+          read: (): Promise<Content & { partial?: boolean }> => readMaterial(uid, m),
+        })),
         ...posted.map((p) => ({
           id: p.postId,
+          title: p.title,
           deadlineIds: guideDeadlineIds(deadlines, p.postId),
           read: async (): Promise<Content & { partial?: boolean }> => {
             const parts: string[] = [p.text];
@@ -273,8 +352,18 @@ export async function matchStudyGuides(params: {
           for (const file of posted.find((p) => p.postId === source.id)?.files ?? []) {
             id += (await readDriveFile(file, token, () => true)).stamp;
           }
+          let loaded: (Content & { partial?: boolean }) | undefined;
+          const unsaved = source.title ? source.deadlineIds.filter((d) => !memory.saved?.[`${id}|${d}`]) : [];
+          if (unsaved.length > 0) {
+            loaded = await source.read();
+            if (loaded.text.trim() || loaded.inline) {
+              await saveGuide(uid, course.id, source.title, loaded, unsaved, materials);
+              memory.saved = { ...memory.saved, ...Object.fromEntries(unsaved.map((d) => [`${id}|${d}`, true])) };
+              remember();
+            }
+          }
           if (!memory.guides[id]) {
-            const content: Content & { partial?: boolean } = await source.read();
+            const content = loaded ?? (await source.read());
             if (content.text.trim() || content.inline) {
               const { topics } = await askGemini<{ topics: string[] }>(key, {
                 guide: content.inline ?? { text: content.text },

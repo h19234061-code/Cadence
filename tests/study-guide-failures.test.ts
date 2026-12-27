@@ -2,12 +2,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classPost, matchStudyGuides } from "@/lib/studyGuideMatch";
 
-const mocks = vi.hoisted(() => ({ note: vi.fn(), save: vi.fn(), unrelated: vi.fn(), deleted: new Set<string>() }));
+const mocks = vi.hoisted(() => ({ note: vi.fn(), link: vi.fn(), save: vi.fn(), unrelated: vi.fn(), deleted: new Set<string>() }));
 
 vi.mock("@/lib/geminiKey", () => ({ readGeminiKey: () => "k".repeat(30) }));
 vi.mock("@/lib/materials", () => ({
   fetchMaterials: async () => [], loadMaterialFile: vi.fn(), saveNoteMaterial: mocks.note,
+  saveFileMaterial: vi.fn(), deleteMaterial: vi.fn(), attachMaterialToItem: vi.fn(), MATERIAL_MAX_NOTE_CHARS: 20_000,
 }));
+vi.mock("@/lib/firestore", () => ({ setGuideExam: mocks.link }));
 vi.mock("@/features/vault/repository", () => ({
   saveVaultItems: mocks.save, setUnrelated: mocks.unrelated,
   deletedSources: async () => ({ ok: true, value: mocks.deleted }),
@@ -26,6 +28,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => void stored.set(key, value),
   });
   mocks.deleted = new Set();
+  mocks.link.mockReset();
   mocks.note.mockReset().mockImplementation(async (p) => ({ name: p.name, deadline_ids: [p.deadlineId] }));
   mocks.save.mockReset().mockResolvedValue({ ok: true, value: {} });
   mocks.unrelated.mockReset().mockResolvedValue({ ok: true, value: 0 });
@@ -42,14 +45,14 @@ beforeEach(() => {
   });
 });
 
-const run = () =>
+const run = (extra: Array<Record<string, string>> = []) =>
   matchStudyGuides({
     uid: "u", token: "t", today: "2027-01-01",
     courses: [course("a", "Art"), course("p", "Physics")],
     deadlines: [{
       id: "d", course_id: "p", title: "Study guide", type: "ASSIGNMENT", due_date: "", google_event_id: "gcm_g",
       recommended_gem: "Concept Explorer", created_at: "", updated_at: "",
-    }],
+    }, ...(extra as never[])],
     classFiles: [
       { courseName: "Art", posts: [classPost("gcm_x", "s:x", "Study guide", "", file("locked"))] },
       { courseName: "Physics", posts: [
@@ -59,16 +62,32 @@ const run = () =>
     ],
   });
 
+const savedNames = () => mocks.note.mock.calls.map(([p]) => p.name);
+
 describe("study guide matching", () => {
   it("keeps going when one class's guide can't be opened", async () => {
     const message = await run();
     expect(message).toContain("blocked");
-    expect(mocks.note).toHaveBeenCalledTimes(1);
+    expect(savedNames()).toEqual(["Auto: Study guide - Study guide", "Auto: lesson"]);
   });
 
   it("doesn't bring a deleted file back into the tutor's material", async () => {
     mocks.deleted = new Set(["classroom-file:lesson"]);
     await run();
-    expect(mocks.note).not.toHaveBeenCalled();
+    expect(savedNames()).not.toContain("Auto: lesson");
+  });
+
+  it("links a guide to the only upcoming test and saves it there", async () => {
+    await run([{ id: "e", course_id: "p", title: "Physics Midterm", type: "EXAM", due_date: "2027-01-20" }]);
+    expect(mocks.link).toHaveBeenCalledWith("u", "d", "e");
+    const guide = mocks.note.mock.calls.map(([p]) => p).filter((p) => p.name.includes("Study guide"));
+    expect(guide[0].text).toContain("waves and interference");
+  });
+
+  it("saves the guide once, so deleting it sticks", async () => {
+    await run();
+    mocks.note.mockClear();
+    await run();
+    expect(savedNames()).not.toContain("Auto: Study guide - Study guide");
   });
 });

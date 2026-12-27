@@ -1,4 +1,5 @@
-import { GEMINI_MODEL } from "@/lib/model";
+import { describeGeminiError, isOverloaded } from "@/lib/geminiError";
+import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from "@/lib/model";
 import { NextResponse } from "next/server";
 import {
   GoogleGenerativeAI,
@@ -72,48 +73,6 @@ function resolveApiKey(request: Request): string | null {
     );
   }
   return null;
-}
-
-function describeGeminiError(err: unknown): {
-  status: number;
-  error: string;
-  code: string;
-} {
-  const message = err instanceof Error ? err.message.toLowerCase() : "";
-
-  if (
-    message.includes("api key not valid") ||
-    message.includes("api_key_invalid") ||
-    message.includes("api key expired") ||
-    message.includes("[403") ||
-    message.includes("permission_denied")
-  ) {
-    return {
-      status: 401,
-      code: "INVALID_KEY",
-      error:
-        "Google rejected that Gemini key. Check that you copied the whole key, then paste it again.",
-    };
-  }
-
-  if (
-    message.includes("[429") ||
-    message.includes("quota") ||
-    message.includes("resource_exhausted")
-  ) {
-    return {
-      status: 429,
-      code: "RATE_LIMITED",
-      error:
-        "You've hit your Gemini limit for now. Wait a minute and try again. Free keys have daily limits.",
-    };
-  }
-
-  return {
-    status: 502,
-    code: "UPSTREAM_ERROR",
-    error: "The tutor couldn't answer just now. Please try again.",
-  };
 }
 
 function normalizeGeminiHistory(messages: ChatHistoryMessage[]): Content[] {
@@ -271,13 +230,15 @@ export async function POST(request: Request) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL,
-      systemInstruction,
+    const ask = (name: string) =>
+      genAI
+        .getGenerativeModel({ model: name, systemInstruction })
+        .startChat({ history: [...history] })
+        .sendMessage(userParts);
+    const result = await ask(GEMINI_MODEL).catch((err: unknown) => {
+      if (!isOverloaded(err)) throw err;
+      return ask(GEMINI_FALLBACK_MODEL);
     });
-
-    const chat = model.startChat({ history });
-    const result = await chat.sendMessage(userParts);
     const rawText = result.response.text();
 
     const parsed = parseTutorResponse(rawText, currentLevel, currentStreak);
@@ -285,6 +246,7 @@ export async function POST(request: Request) {
   } catch (err) {
     // Never echo raw provider errors (they can include request details). Never log the key.
     const friendly = describeGeminiError(err);
+    console.error("Gemini request failed", friendly.code, friendly.status);
     return NextResponse.json(
       { error: friendly.error, code: friendly.code },
       { status: friendly.status }
