@@ -1,3 +1,5 @@
+import { openStream } from "@/lib/geminiStream";
+import { TUTOR_STREAM_TYPE, type TutorStreamLine } from "@/lib/tutorStream";
 import { describeGeminiError, isOverloaded, isTimeout } from "@/lib/geminiError";
 import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from "@/lib/model";
 import { NextResponse } from "next/server";
@@ -230,21 +232,57 @@ export async function POST(request: Request) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    // Both time limits together stay under maxDuration, so the app always gets a reply to read.
-    const ask = (name: string, timeout: number) =>
-      genAI
-        .getGenerativeModel({ model: name, systemInstruction })
-        .startChat({ history: [...history] })
-        .sendMessage(userParts, { timeout });
-    const result = await ask(GEMINI_MODEL, 30_000).catch((err: unknown) => {
+    // Stays under maxDuration, so the app always gets an answer it can read.
+    const endBy = Date.now() + 55_000;
+    const ask = (name: string, firstWordsMs: number) =>
+      openStream(
+        (options) =>
+          genAI
+            .getGenerativeModel({ model: name, systemInstruction })
+            .generateContentStream(
+              { contents: [...history, { role: "user", parts: userParts }] },
+              options
+            ),
+        firstWordsMs,
+        endBy
+      );
+    const reply = await ask(GEMINI_MODEL, 30_000).catch((err: unknown) => {
       if (!isOverloaded(err) && !isTimeout(err)) throw err;
-      console.warn("Gemini main model failed, trying the fallback", isTimeout(err) ? "timeout" : "overloaded");
-      return ask(GEMINI_FALLBACK_MODEL, 25_000);
+      console.warn("Gemini main model failed, trying the fallback", isTimeout(err) ? "timeout" : describeGeminiError(err).code);
+      return ask(GEMINI_FALLBACK_MODEL, 20_000);
     });
-    const rawText = result.response.text();
 
-    const parsed = parseTutorResponse(rawText, currentLevel, currentStreak);
-    return NextResponse.json(parsed);
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (line: TutorStreamLine) =>
+          controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+        try {
+          let rawText = reply.first;
+          if (rawText) send({ delta: rawText });
+          for (;;) {
+            const next = await reply.rest.next();
+            if (next.done) break;
+            const delta = next.value.text();
+            rawText += delta;
+            if (delta) send({ delta });
+          }
+          // An empty reply is a failure, not an answer to grade.
+          if (!rawText.trim()) send({ error: "The tutor sent an empty reply. Please try again." });
+          else send({ done: parseTutorResponse(rawText, currentLevel, currentStreak) });
+        } catch (err) {
+          const friendly = describeGeminiError(err);
+          console.error("Gemini reply stopped early", friendly.code);
+          send({ error: "The reply was cut off. Please try again." });
+        } finally {
+          reply.stop();
+          controller.close();
+        }
+      },
+    });
+    return new Response(body, {
+      headers: { "Content-Type": TUTOR_STREAM_TYPE, "Cache-Control": "no-store" },
+    });
   } catch (err) {
     // Never echo raw provider errors (they can include request details). Never log the key.
     const friendly = describeGeminiError(err);

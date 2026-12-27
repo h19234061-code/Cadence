@@ -4,10 +4,10 @@ function googleStatus(err: unknown): number | null {
   return found ? Number(found[1]) : null;
 }
 
-/** A failure on Google's side that another model may not have. */
+/** A failure that another model may not have. Each model has its own usage limit. */
 export function isOverloaded(err: unknown): boolean {
   const status = googleStatus(err);
-  return status === 500 || status === 503;
+  return status === 429 || status === 500 || status === 503;
 }
 
 /** The SDK gave up waiting because our time limit passed. */

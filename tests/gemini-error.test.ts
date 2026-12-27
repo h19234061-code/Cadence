@@ -5,10 +5,11 @@ import { describeGeminiError, isOverloaded, isTimeout } from "@/lib/geminiError"
 const failure = (status: number) => new Error(`[GoogleGenerativeAI Error]: [${status} Failed] detail`);
 
 describe("Gemini errors", () => {
-  it("retries only Google's own failures", () => {
+  it("tries the other model for overloads and limits, not bad requests", () => {
     expect(isOverloaded(failure(503))).toBe(true);
     expect(isOverloaded(failure(500))).toBe(true);
-    expect(isOverloaded(failure(429))).toBe(false);
+    expect(isOverloaded(failure(429))).toBe(true);
+    expect(isOverloaded(failure(400))).toBe(false);
   });
 
   it("names the status without passing on Google's text", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { scheduleMissedReview } from "@/lib/missedReview";
+import { readTutorStream, TUTOR_STREAM_TYPE } from "@/lib/tutorStream";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -64,7 +65,6 @@ import {
   getStreakTargetForLevel,
   POST_LEVEL_5_MODES,
   type GemName,
-  type ParsedTutorResponse,
   type TutorMode,
 } from "@/lib/gems";
 import { withSavedMaterial } from "@/lib/tutorMaterials";
@@ -137,6 +137,8 @@ function TutorWorkspaceInner() {
 
   const [composerText, setComposerText] = useState<string>("");
   const [sending, setSending] = useState(false);
+  /** The reply as it arrives, before it is graded. */
+  const [streamingText, setStreamingText] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -306,6 +308,15 @@ function TutorWorkspaceInner() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, sending]);
 
+  // Follows a growing reply only while you are already at the bottom of it.
+  useEffect(() => {
+    const end = messagesEndRef.current;
+    const list = end?.parentElement;
+    if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 120) {
+      list.scrollTo({ top: list.scrollHeight });
+    }
+  }, [streamingText]);
+
   const sendMessageToGem = async (
     textToSend: string,
     overrideMode?: TutorMode
@@ -393,20 +404,24 @@ function TutorWorkspaceInner() {
         }),
       });
 
-      const data = (await response.json().catch(() => {
-        throw new Error(
-          response.status === 413
-            ? "That message was too big to send. Attach fewer or smaller files."
-            : "The tutor didn't answer properly. Please try again."
-        );
-      })) as ParsedTutorResponse & { error?: string };
-      if (!response.ok) {
+      const readError = async (): Promise<never> => {
+        const data = (await response.json().catch(() => {
+          throw new Error(
+            response.status === 413
+              ? "That message was too big to send. Attach fewer or smaller files."
+              : "The tutor didn't answer properly. Please try again."
+          );
+        })) as { error?: string };
         if (response.status === 401) {
           clearGeminiKey();
           setKeyError(data.error ?? "Your Gemini key didn't work. Paste it again.");
         }
         throw new Error(data.error || `Tutor request failed (${response.status})`);
-      }
+      };
+      const streamed = response.headers.get("content-type")?.startsWith(TUTOR_STREAM_TYPE);
+      const data = response.ok && streamed
+        ? await readTutorStream(response, setStreamingText)
+        : await readError();
 
       const modelMsg: ChatMessageRecord = {
         id: `msg_m_${Date.now()}`,
@@ -422,6 +437,7 @@ function TutorWorkspaceInner() {
       };
 
       const finalMessages = [...optimisticHistory, modelMsg];
+      setStreamingText("");
       setSessionState((prev) => ({
         ...prev,
         messages: finalMessages,
@@ -477,6 +493,7 @@ function TutorWorkspaceInner() {
     } finally {
       sendingRef.current = false;
       setSending(false);
+      setStreamingText("");
     }
   };
 
@@ -1192,7 +1209,13 @@ function TutorWorkspaceInner() {
               })
             )}
 
-            {sending ? (
+            {sending && streamingText ? (
+              <div className="flex flex-col items-start">
+                <div className="max-w-[92%] whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-3 text-xs leading-relaxed text-zinc-200">
+                  {streamingText}
+                </div>
+              </div>
+            ) : sending ? (
               <div className="flex items-center gap-2 text-xs text-zinc-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
                 <span>{selectedGem.name} is grading &amp; preparing next step...</span>

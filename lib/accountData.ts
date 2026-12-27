@@ -10,6 +10,7 @@ const USER_COLLECTIONS = [
   "chat_sessions",
   "settings",
   "materials",
+  "study_cards",
   "classes",
   "vaultIndex",
 ];
