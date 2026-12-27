@@ -3,6 +3,7 @@ import { relevantExcerpt } from "@/lib/excerpt";
 import { setGuideExam, type CourseRecord, type DeadlineRecord } from "@/lib/firestore";
 import { readGeminiKey } from "@/lib/geminiKey";
 import { guideTopics, matchTopics } from "@/lib/guideTopics";
+import { pptText } from "@/lib/pptText";
 import { setSyncProgress } from "@/lib/syncState";
 import {
   attachMaterialToItem,
@@ -14,7 +15,7 @@ import {
   saveNoteMaterial,
   type MaterialRecord,
 } from "@/lib/materials";
-import { extractPages, MAX_FILE_BYTES, MAX_OFFICE_BYTES } from "@/features/vault/extract";
+import { extractPages, MAX_OFFICE_BYTES } from "@/features/vault/extract";
 import { deletedSources, saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
 
@@ -95,13 +96,22 @@ const OFFICE_TYPES: Record<string, string> = {
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
 };
 
+const isOldPowerPoint = (mimeType: string, name: string) =>
+  mimeType === "application/vnd.ms-powerpoint" || (!officeExtension(mimeType, name) && /\.ppt$/i.test(name));
+
+/** Whether downloading a file of this type can give any text, or a scan for Gemini. */
+const canRead = (mimeType: string, name: string) =>
+  Boolean(officeExtension(mimeType, name)) ||
+  isOldPowerPoint(mimeType, name) ||
+  mimeType === "application/pdf" ||
+  /^(text|image)\//.test(mimeType);
+
 /** The extension of a PowerPoint or Word file, or "". */
 function officeExtension(mimeType: string, name: string): string {
   return OFFICE_TYPES[mimeType] ?? /\.(pptx|ppsx|docx)$/i.exec(name)?.[0].toLowerCase() ?? "";
 }
 
 function unsupported(mimeType: string): string {
-  if (mimeType === "application/vnd.ms-powerpoint") return "old .ppt format, save it as .pptx or PDF";
   if (mimeType === "application/msword") return "old .doc format, save it as .docx or PDF";
   if (/^(video|audio)\//.test(mimeType)) return "video and audio aren't read";
   return "this file type isn't read";
@@ -121,6 +131,14 @@ async function readBytes(buffer: ArrayBuffer, name: string, mimeType: string): P
       ? { mimeType, data: toBase64(new Uint8Array(buffer)) }
       : undefined;
   if (mimeType.startsWith("image/")) return { text: "", inline: inline(), why: "photos aren't read yet" };
+  if (isOldPowerPoint(mimeType, name)) {
+    try {
+      const text = pptText(buffer);
+      return { text, why: text ? undefined : "no text found, it may be only pictures" };
+    } catch (err) {
+      return { text: "", why: err instanceof Error ? err.message : "it couldn't be opened" };
+    }
+  }
   const office = officeExtension(mimeType, name);
   if (!office && mimeType !== "application/pdf" && !mimeType.startsWith("text/")) {
     return { text: "", why: unsupported(mimeType) };
@@ -129,7 +147,7 @@ async function readBytes(buffer: ArrayBuffer, name: string, mimeType: string): P
   const ending = office || (mimeType.startsWith("text/") ? ".txt" : "");
   const fileName = ending && !name.toLowerCase().endsWith(ending) ? `${name}${ending}` : name;
   try {
-    const pages = await extractPages(new File([buffer], fileName, { type: mimeType }));
+    const pages = await extractPages(new File([buffer], fileName, { type: mimeType }), MAX_OFFICE_BYTES);
     return { text: pages.join("\n") };
   } catch (err) {
     const why = err instanceof Error ? err.message : "it couldn't be opened";
@@ -156,8 +174,7 @@ async function readDriveFile(
     modifiedTime?: string;
   };
   if (known?.(stamp)) return { text: "", stamp };
-  const limit = officeExtension(mimeType, file.title) ? MAX_OFFICE_BYTES : MAX_FILE_BYTES;
-  if (Number(size ?? 0) > limit) return { text: "", stamp, why: `over ${limit / 1024 / 1024} MB` };
+  if (Number(size ?? 0) > MAX_OFFICE_BYTES) return { text: "", stamp, why: `over ${MAX_OFFICE_BYTES / 1024 / 1024} MB` };
   const isGoogleText =
     mimeType === "application/vnd.google-apps.document" ||
     mimeType === "application/vnd.google-apps.presentation";
@@ -165,6 +182,7 @@ async function readDriveFile(
   if (!isGoogleText && mimeType.startsWith("application/vnd.google-apps.")) {
     return { text: "", stamp, why: "Google Sheets, Forms and drawings aren't read" };
   }
+  if (!isGoogleText && !canRead(mimeType, file.title)) return { text: "", stamp, why: unsupported(mimeType) };
   const res = await fetch(
     isGoogleText ? `${url}/export?mimeType=text%2Fplain` : `${url}?alt=media&supportsAllDrives=true`,
     init(60_000)
@@ -271,6 +289,8 @@ interface Memory {
   partial?: Record<string, boolean>;
   topicsKey: string;
   verdicts: Record<string, Verdict>;
+  /** Files with no text to get, so an unchanged one isn't downloaded again. */
+  unreadable?: Record<string, { stamp: string; why: string }>;
 }
 interface Unit {
   id: string;
@@ -329,7 +349,19 @@ async function askGemini<T>(key: string, body: object): Promise<T> {
  * sorted by the guide's topics. Gemini is only asked about a guide whose topics can't be read
  * directly, and nothing waits on it. Returns a sentence for the sync banner.
  */
-export async function matchStudyGuides(params: {
+let running = false;
+
+export async function matchStudyGuides(params: Parameters<typeof checkClassFiles>[0]): Promise<string> {
+  if (running) return " Class files from your last Sync are still being checked.";
+  running = true;
+  try {
+    return await checkClassFiles(params);
+  } finally {
+    running = false;
+  }
+}
+
+async function checkClassFiles(params: {
   uid: string;
   token: string;
   today: string;
@@ -345,7 +377,7 @@ export async function matchStudyGuides(params: {
   const notes: string[] = [];
   let added = 0;
   /** Files with no usable text, and why. */
-  const skipped = new Map<string, string>();
+  const skipped: Array<{ course: string; name: string; why: string }> = [];
   let blocked = false;
   let aiFailures = 0;
   /** Why Gemini stopped being asked. */
@@ -354,6 +386,7 @@ export async function matchStudyGuides(params: {
   const noGuide: string[] = [];
 
   for (const { courseName, posts } of classFiles) {
+    const skip = (name: string, why: string) => skipped.push({ course: courseName, name, why });
     try {
       const course = courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
       if (!course) {
@@ -436,8 +469,8 @@ export async function matchStudyGuides(params: {
                 if (err instanceof Busy) aiOff = "Gemini's limit was reached.";
                 else if (!(err instanceof AiFailed)) throw err;
                 else if (++aiFailures >= 2) aiOff = err.message;
-                else skipped.set(source.title || "Your uploaded study guide", `topics not read: ${err.message}`);
-                if (aiOff) skipped.set(source.title || "Your uploaded study guide", `topics not read: ${aiOff}`);
+                else skip(source.title || "Your uploaded study guide", `topics not read: ${err.message}`);
+                if (aiOff) skip(source.title || "Your uploaded study guide", `topics not read: ${aiOff}`);
               }
             }
             if (topics.length > 0) memory.guides[id] = topics;
@@ -446,7 +479,7 @@ export async function matchStudyGuides(params: {
           guides.push({ topics: memory.guides[id] ?? [], deadlineIds: source.deadlineIds });
         } catch (err) {
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
-          skipped.set(source.title || "Your uploaded study guide", whyFailed(err));
+          skip(source.title || "Your uploaded study guide", whyFailed(err));
           guides.push({ topics: [], deadlineIds: source.deadlineIds });
         }
       }
@@ -508,6 +541,7 @@ export async function matchStudyGuides(params: {
                     deadlineId,
                     name,
                     text: relevantExcerpt(unit.text, guide.topics, NOTE_CHARS),
+                    existing: materials,
                   })
                 );
                 added += 1;
@@ -524,30 +558,45 @@ export async function matchStudyGuides(params: {
         setSyncProgress(`${course.name}: file ${index + 1} of ${files.length} (${file.title})`);
         let content: Content & { stamp: string };
         try {
-          content = await readDriveFile(file, token, (s) => memory.verdicts[file.id]?.stamp === s);
+          content = await readDriveFile(
+            file,
+            token,
+            (s) => memory.verdicts[file.id]?.stamp === s || memory.unreadable?.[file.id]?.stamp === s
+          );
         } catch (err) {
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
           delete memory.verdicts[file.id];
-          skipped.set(file.title, whyFailed(err));
+          skip(file.title, whyFailed(err));
           continue;
         }
         if (memory.verdicts[file.id]?.stamp === content.stamp) continue;
+        const known = memory.unreadable?.[file.id];
+        if (known?.stamp === content.stamp) {
+          skip(file.title, known.why);
+          continue;
+        }
         delete memory.verdicts[file.id];
         const text = content.text.trim();
         if (!text) {
-          skipped.set(file.title, content.why ?? "no text found");
+          const why = content.why ?? "no text found";
+          skip(file.title, why);
+          // A timeout may work next time.
+          if (!/timed out/i.test(why)) {
+            memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why } };
+          }
           continue;
         }
         batch.push({ id: file.id, title: file.title, stamp: content.stamp, text, topics: matchTopics(file.title, text, topics) });
         if (batch.length === BATCH) await flush();
       }
       await flush();
+      remember();
 
       const saved = files.flatMap((f) => memory.verdicts[f.id] ?? []);
       const unsorted = saved.filter((v) => v.topics.length === 0).length;
       const links = posts.filter((p) => p.hasOther).length;
       notes.push(
-        ` ${course.name}: ${topics.length} topics, ${saved.length} of ${files.length} files saved` +
+        ` ${course.name}: ${topics.length} topics${topics.length > 0 && topics.length <= 10 ? ` (${topics.join("; ")})` : ""}, ${saved.length} of ${files.length} files saved` +
           (unsorted > 0 ? ` (${unsorted} unsorted)` : "") +
           (links > 0 ? `; ${links} posts have links or videos that aren't opened.` : ".")
       );
@@ -561,15 +610,19 @@ export async function matchStudyGuides(params: {
   }
   setSyncProgress("");
 
+  const groups = new Map<string, string[]>();
+  for (const { course, name, why } of skipped) {
+    const group = `${course} skipped (${why})`;
+    groups.set(group, [...(groups.get(group) ?? []), name]);
+  }
+
   return [
     added > 0 ? ` Added ${added} class file(s) to the tutor's material.` : "",
     ...notes,
     aiOff ? ` Gemini wasn't available (${aiOff}) Your files were still checked.` : "",
     noGuide.length > 0 ? ` No study guide found in: ${listNames(noGuide)}.` : "",
     blocked ? " Some Drive files were blocked: allow Drive access and check the Drive API is on." : "",
-    skipped.size > 0
-      ? ` Skipped ${skipped.size} file(s): ${listNames(Array.from(skipped, ([name, why]) => `${name} (${why})`))}.`
-      : "",
+    ...Array.from(groups, ([group, names]) => ` ${group}, ${names.length}: ${listNames(names)}.`),
     " Class file check finished.",
   ].join("");
 }

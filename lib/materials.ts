@@ -220,6 +220,8 @@ export async function saveNoteMaterial(params: {
   deadlineId: string | null;
   name: string;
   text: string;
+  /** The library, if you already have it, so it isn't read again. */
+  existing?: MaterialRecord[];
 }): Promise<MaterialRecord> {
   const firestore = requireDb();
   const text = params.text.trim();
@@ -231,7 +233,7 @@ export async function saveNoteMaterial(params: {
       `Notes can be up to ${MATERIAL_MAX_NOTE_CHARS.toLocaleString("en-US")} characters. Split them into two notes.`
     );
   }
-  const existing = await fetchMaterials(params.uid);
+  const existing = params.existing ?? (await fetchMaterials(params.uid));
   if (usedBytes(existing) + text.length > MATERIAL_TOTAL_LIMIT_BYTES) {
     throw new MaterialError(
       "Your material library is full (25 MB). Delete something you no longer need."

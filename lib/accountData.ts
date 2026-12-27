@@ -11,6 +11,7 @@ const USER_COLLECTIONS = [
   "settings",
   "materials",
   "study_cards",
+  "test_plans",
   "classes",
   "vaultIndex",
 ];

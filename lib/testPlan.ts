@@ -1,0 +1,69 @@
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { settleWrite } from "@/lib/settleWrite";
+import { isStudyGuide } from "@/lib/classify";
+import { guideTopics, matchTopics } from "@/lib/guideTopics";
+import type { DeadlineRecord } from "@/lib/firestore";
+import type { MaterialRecord } from "@/lib/materials";
+import type { TopicMark } from "@/lib/cards";
+
+/** users/{uid}/test_plans/{deadlineId}: your topics for one test. */
+export interface TestPlan {
+  /** `mark` is only set when you chose a colour yourself. */
+  topics: Array<{ id: string; name: string; mark?: TopicMark; rated?: { mark: TopicMark; day: string } }>;
+  /** Files you moved yourself: file id to topic id, or "" for unsorted. */
+  placed: Record<string, string>;
+  /** Files that already had cards made: file id to the version they were made from. */
+  carded: Record<string, string>;
+  /** The last day each topic had a finished session. */
+  done?: Record<string, string>;
+}
+
+/** Tests still to come, nearest first. */
+export function upcomingTests(deadlines: DeadlineRecord[], today: string): DeadlineRecord[] {
+  return deadlines
+    .filter((d) => ["QUIZ", "EXAM", "FINAL"].includes(d.type) && Boolean(d.due_date) && d.due_date >= today)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+}
+
+/** Topics from the study guides attached to this test only. */
+export function topicsForTest(materials: MaterialRecord[], deadlineId: string): TestPlan["topics"] {
+  const text = materials
+    .filter((m) => m.deadline_ids.includes(deadlineId) && isStudyGuide(m.name))
+    .map((m) => m.text)
+    .join("\n");
+  return guideTopics(text).map((name, i) => ({ id: `t${i}`, name }));
+}
+
+/** The topic each file belongs to: where you put it, or where its words point. "" means unsorted. */
+export function sortFiles(files: Array<{ id: string; title: string; text: string }>, plan: TestPlan): Map<string, string> {
+  const names = plan.topics.map((t) => t.name);
+  return new Map(
+    files.map((file) => {
+      const chosen = plan.placed[file.id];
+      if (chosen === "" || plan.topics.some((t) => t.id === chosen)) return [file.id, chosen];
+      return [file.id, plan.topics[matchTopics(file.title, file.text, names)[0]]?.id ?? ""];
+    })
+  );
+}
+
+function planDoc(uid: string, deadlineId: string) {
+  if (!db) throw new Error("Cloud Firestore is not configured.");
+  return doc(db, "users", uid, "test_plans", deadlineId);
+}
+
+export async function fetchPlan(uid: string, deadlineId: string): Promise<TestPlan | null> {
+  const snap = await getDoc(planDoc(uid, deadlineId));
+  if (!snap.exists()) return null;
+  const data = snap.data() as Partial<TestPlan>;
+  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {} };
+}
+
+/** Records one file without overwriting changes made to the rest of the plan meanwhile. */
+export async function saveCarded(uid: string, deadlineId: string, fileId: string, hash: string) {
+  await settleWrite(setDoc(planDoc(uid, deadlineId), { carded: { [fileId]: hash } }, { merge: true }));
+}
+
+export async function savePlan(uid: string, deadlineId: string, plan: TestPlan) {
+  await settleWrite(setDoc(planDoc(uid, deadlineId), plan));
+}

@@ -1,0 +1,53 @@
+/** Plans one guided session a day for a test. No AI. */
+import { diffDays } from "@/lib/scheduler";
+import type { TopicMark } from "@/lib/cards";
+
+/** The last days before a test are for weak topics and timed mixed practice. */
+export const FINAL_DAYS = 3;
+export const SESSION_MINUTES = 40;
+
+export type Step = "lesson" | "recall" | "cards" | "practice" | "mixed" | "rate";
+
+export interface Session {
+  topicId: string;
+  final: boolean;
+  steps: Array<{ step: Step; minutes: number }>;
+}
+
+interface Topic {
+  id: string;
+  mark: TopicMark | null;
+}
+
+const WEAKNESS: Record<string, number> = { RED: 0, YELLOW: 1, GREEN: 3 };
+
+/**
+ * The one session to do now. Topics not studied yet come first, in the guide's order, then the
+ * weakest and longest untouched. A missed day just moves this along: nothing doubles up.
+ */
+export function nextSession(
+  topics: Topic[],
+  done: Record<string, string>,
+  today: string,
+  testDay: string,
+  limitMinutes = 0
+): Session | null {
+  if (topics.length === 0) return null;
+  const final = diffDays(today, testDay) <= FINAL_DAYS;
+  const weakness = (t: Topic) => (t.mark ? WEAKNESS[t.mark] : 2);
+  const last = (t: Topic) => done[t.id] ?? "";
+  const [topic] = [...topics].sort((a, b) =>
+    final
+      ? Number(last(a) === today) - Number(last(b) === today) || weakness(a) - weakness(b) || last(a).localeCompare(last(b))
+      : Number(Boolean(last(a))) - Number(Boolean(last(b))) || weakness(a) - weakness(b) || last(a).localeCompare(last(b))
+  );
+  const shape: Array<[Step, number]> = final
+    ? [["recall", 10], ["mixed", 25], ["rate", 5]]
+    : [["lesson", 8], ["recall", 10], ["cards", 10], ["practice", 8], ["rate", 4]];
+  const scale = limitMinutes > 0 ? Math.min(1, limitMinutes / SESSION_MINUTES) : 1;
+  return {
+    topicId: topic.id,
+    final,
+    steps: shape.map(([step, minutes]) => ({ step, minutes: Math.max(1, Math.round(minutes * scale)) })),
+  };
+}

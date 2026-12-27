@@ -7,9 +7,9 @@ export const ACCEPT = ".pdf,.pptx,.ppsx,.docx,.txt,.md";
 const TIMEOUT_MS = 30_000;
 
 /** Returns one string per page. Throws a readable reason. */
-export async function extractPages(file: File): Promise<string[]> {
+export async function extractPages(file: File, maxBytes = MAX_FILE_BYTES): Promise<string[]> {
   const isOffice = OFFICE_NAME.test(file.name);
-  const limit = isOffice ? MAX_OFFICE_BYTES : MAX_FILE_BYTES;
+  const limit = isOffice ? MAX_OFFICE_BYTES : maxBytes;
   if (file.size > limit) throw new Error(`The file is over ${limit / 1024 / 1024} MB.`);
   const isPdf = file.type === "application/pdf";
   if (!isPdf && !isOffice && !/\.(txt|md)$/i.test(file.name)) {

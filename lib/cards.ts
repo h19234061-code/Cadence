@@ -1,5 +1,7 @@
 export type CardGrade = "GOT" | "PARTLY" | "MISSED";
 
+export type TopicMark = "RED" | "YELLOW" | "GREEN";
+
 export interface CardContent {
   question: string;
   /** The key points a correct answer needs. */
@@ -9,6 +11,10 @@ export interface CardContent {
 export interface StudyCard extends CardContent {
   id: string;
   course_id: string;
+  /** The Vault file it was made from. */
+  source_id?: string;
+  /** How well you know its topic. Weak topics come back sooner. */
+  mark?: TopicMark | null;
   interval_days: number;
   /** YYYY-MM-DD */
   due: string;
@@ -31,16 +37,50 @@ export function reviewCard(card: StudyCard, grade: CardGrade, today: string): St
       : grade === "PARTLY"
         ? Math.max(1, Math.floor(card.interval_days / 2))
         : Math.min(MAX_GAP, card.interval_days ? Math.ceil(card.interval_days * 2.5) : 2);
-  return { ...card, last: grade, interval_days: gap, due: plusDays(today, Math.max(1, gap)) };
+  const capped = Math.min(gap, card.mark === "RED" ? 1 : card.mark === "YELLOW" ? 3 : MAX_GAP);
+  return { ...card, last: grade, interval_days: capped, due: plusDays(today, Math.max(1, capped)) };
+}
+
+/** A topic's colour from your latest answers, once you've answered at least 3 of its cards. */
+export function markFromCards(cards: StudyCard[]): TopicMark | null {
+  const answered = cards.filter((c) => c.last);
+  if (answered.length < 3) return null;
+  const score = answered.reduce((sum, c) => sum + (c.last === "GOT" ? 1 : c.last === "PARTLY" ? 0.5 : 0), 0) / answered.length;
+  return score >= 0.8 ? "GREEN" : score >= 0.5 ? "YELLOW" : "RED";
+}
+
+const ORDER: TopicMark[] = ["RED", "YELLOW", "GREEN"];
+/** A session rating counts alongside your card answers for this many days. */
+const RATING_DAYS = 3;
+
+/** Your own choice wins. A fresh rating can't look better than your answers do. */
+export function topicColour(
+  topic: { mark?: TopicMark; rated?: { mark: TopicMark; day: string } },
+  cards: StudyCard[],
+  today: string
+): TopicMark | null {
+  if (topic.mark) return topic.mark;
+  const answers = markFromCards(cards);
+  const rated = topic.rated;
+  if (!rated) return answers;
+  if (today > plusDays(rated.day, RATING_DAYS)) return answers ?? rated.mark;
+  return answers && ORDER.indexOf(answers) < ORDER.indexOf(rated.mark) ? answers : rated.mark;
+}
+
+/** The card under a new colour. A red one is due now, a yellow one within 3 days. */
+export function applyMark(card: StudyCard, mark: TopicMark | null, today: string): StudyCard {
+  const latest = mark === "RED" ? today : mark === "YELLOW" ? plusDays(today, 3) : card.due;
+  return { ...card, mark, due: card.due < latest ? card.due : latest };
 }
 
 /** Cards to study now: weak ones first, then the longest overdue. */
 export function dueCards(cards: StudyCard[], today: string, limit = 25): StudyCard[] {
   const rank = { MISSED: 0, PARTLY: 1, GOT: 3 };
   const of = (c: StudyCard) => (c.last ? rank[c.last] : 2);
+  const topic = (c: StudyCard) => (c.mark === "RED" ? 0 : c.mark === "YELLOW" ? 1 : 2);
   return cards
     .filter((c) => c.due <= today)
-    .sort((a, b) => of(a) - of(b) || a.due.localeCompare(b.due))
+    .sort((a, b) => topic(a) - topic(b) || of(a) - of(b) || a.due.localeCompare(b.due))
     .slice(0, limit);
 }
 

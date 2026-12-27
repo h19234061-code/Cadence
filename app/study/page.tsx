@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useGeminiKey } from "@/lib/geminiKey";
 import { useTodayIsoDate } from "@/lib/useToday";
-import { fetchDashboardSnapshot, type CourseRecord } from "@/lib/firestore";
+import { fetchDashboardSnapshot, type CourseRecord, type DeadlineRecord } from "@/lib/firestore";
 import { fetchMaterials, loadMaterialFile, type MaterialRecord } from "@/lib/materials";
 import { addCards, deleteCard, fetchCards, saveCard } from "@/lib/cardStore";
 import { cleanCards, dueCards, reviewCard, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
+import { upcomingTests } from "@/lib/testPlan";
+import TestPlan from "@/app/study/TestPlan";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-sm text-zinc-100";
@@ -28,8 +30,13 @@ export default function StudyPage() {
   const geminiKey = useGeminiKey();
   const [courses, setCourses] = useState<CourseRecord[]>([]);
   const [courseId, setCourseId] = useState("");
+  const [deadlines, setDeadlines] = useState<DeadlineRecord[]>([]);
+  /** undefined until you pick: the nearest test is shown. "" means a whole class. */
+  const [picked, setPicked] = useState<string>();
+  const [cardsFor, setCardsFor] = useState("");
   const [materials, setMaterials] = useState<MaterialRecord[]>([]);
-  const [cards, setCards] = useState<StudyCard[]>([]);
+  const [allCards, setCards] = useState<StudyCard[]>([]);
+  const cards = allCards.filter((c) => c.course_id === courseId);
   const [queue, setQueue] = useState<StudyCard[]>([]);
   const [notes, setNotes] = useState("");
   const [typed, setTyped] = useState("");
@@ -43,11 +50,38 @@ export default function StudyPage() {
   useEffect(() => {
     if (!user) return;
     fetchDashboardSnapshot(user.uid)
-      .then((s) => setCourses(s.courses))
+      .then((s) => {
+        setCourses(s.courses);
+        setDeadlines(s.deadlines);
+      })
       .catch(() => setMessage("Couldn't load your classes."));
   }, [user]);
 
+  const tests = today ? upcomingTests(deadlines, today) : [];
+  const test = picked === "" ? undefined : (tests.find((t) => t.id === picked) ?? tests[0]);
+  const testCourse = test?.course_id;
+  const testId = test?.id;
+
+  useEffect(() => {
+    if (!user || !testCourse) return;
+    let alive = true;
+    Promise.all([fetchCards(user.uid, testCourse), fetchMaterials(user.uid, testCourse)])
+      .then(([saved, list]) => {
+        if (!alive) return;
+        setCourseId(testCourse);
+        setCards(saved);
+        setMaterials(list);
+        setCardsFor(testCourse);
+      })
+      .catch(() => setMessage("Couldn't load your cards."));
+    return () => {
+      alive = false;
+    };
+  }, [user, testCourse, testId]);
+
   const chooseClass = async (id: string) => {
+    setPicked("");
+    setCardsFor("");
     setCourseId(id);
     setCards([]);
     setQueue([]);
@@ -59,6 +93,7 @@ export default function StudyPage() {
       const [saved, files] = await Promise.all([fetchCards(user.uid, id), fetchMaterials(user.uid, id)]);
       setCards(saved);
       setMaterials(files);
+      setCardsFor(id);
     });
   };
 
@@ -80,6 +115,7 @@ export default function StudyPage() {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(65_000),
     });
     const data = (await response.json().catch(() => ({}))) as Reply;
     if (!response.ok) throw new Error(data.error ?? "The AI didn't answer. Try again.");
@@ -134,11 +170,28 @@ export default function StudyPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4 p-4">
       <h1 className="text-xl font-semibold text-white">Study</h1>
-      <select aria-label="Class" className={INPUT} value={courseId} disabled={busy} onChange={(e) => void chooseClass(e.target.value)}>
-        <option value="">Choose a class</option>
-        {courses.map((c) => (
-          <option key={c.id} value={c.id}>{c.name}</option>
-        ))}
+      <select aria-label="Class" className={INPUT} value={test ? `test:${test.id}` : courseId}
+        disabled={busy}
+        onChange={(e) => {
+          setQueue([]);
+          clearAnswer();
+          const id = e.target.value.replace(/^test:/, "");
+          if (id === e.target.value) return void chooseClass(id);
+          setCardsFor("");
+          setPicked(id);
+        }}
+      >
+        <option value="">Choose a test or class</option>
+        <optgroup label="Tests">
+          {tests.map((t) => (
+            <option key={t.id} value={`test:${t.id}`}>{t.title} · {courses.find((c) => c.id === t.course_id)?.name} · {t.due_date}</option>
+          ))}
+        </optgroup>
+        <optgroup label="Whole class">
+          {courses.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </optgroup>
       </select>
       {message && <p role="status" className="text-sm text-amber-200">{message}</p>}
       {busy && <p className="text-xs text-zinc-400">Working…</p>}
@@ -190,11 +243,25 @@ export default function StudyPage() {
           </div>
           {feedback && <p className="whitespace-pre-wrap text-sm text-zinc-300">{feedback}</p>}
         </div>
-      ) : courseId ? (
+      ) : courseId && cardsFor === courseId ? (
         <>
           <button className={`${BUTTON} w-full`} disabled={busy || due.length === 0} onClick={() => { clearAnswer(); setQueue(due); }}>
             {due.length ? `Start session (${due.length} cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
           </button>
+          {test && test.course_id === courseId && (
+            <TestPlan
+              key={test.id}
+              uid={user.uid}
+              testId={test.id}
+              testDay={test.due_date}
+              courseId={courseId}
+              today={today}
+              geminiKey={geminiKey ?? ""}
+              cards={cards}
+              onAdded={(added) => setCards((list) => [...list.filter((c) => !added.some((n) => n.id === c.id)), ...added])}
+              onChanged={(changed) => setCards((list) => list.map((c) => changed.find((n) => n.id === c.id) ?? c))}
+            />
+          )}
           <div className={`${BOX} space-y-3`}>
             <h2 className="text-sm font-medium text-white">Make cards</h2>
             {materials.map((m) => (

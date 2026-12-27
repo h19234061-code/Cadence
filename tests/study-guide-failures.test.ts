@@ -88,12 +88,10 @@ describe("study guide matching", () => {
     const base = fetch;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
       url.includes("/lesson") && url.includes("fields=")
-        ? new Response(JSON.stringify({ mimeType: "application/vnd.ms-powerpoint" }))
-        : url.includes("/lesson")
-          ? new Response("old slides")
-          : base(url, init)
+        ? new Response(JSON.stringify({ mimeType: "application/msword" }))
+        : base(url, init)
     );
-    expect(await run()).toContain("lesson (old .ppt format, save it as .pptx or PDF)");
+    expect(await run()).toContain("Physics skipped (old .doc format, save it as .docx or PDF), 1: lesson.");
   });
 
   it("says why the AI failed and stops asking after two tries", async () => {
@@ -123,7 +121,7 @@ describe("study guide matching", () => {
     });
     const message = await run();
     expect(asked).toBe(0);
-    expect(message).toContain("2 topics, 1 of 1 files saved (1 unsorted)");
+    expect(message).toContain("2 topics (Topic 2: Naming Compounds; Topic 3: Waves), 1 of 1 files saved (1 unsorted)");
     expect(savedNames()).toContain("Auto: lesson");
   });
 
