@@ -1,3 +1,4 @@
+import { withSavedMaterial as send } from "@/lib/tutorMaterials";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { classroomDueDate } from "@/lib/googleSync";
 import type { MaterialRecord } from "@/lib/materials";
@@ -45,5 +46,17 @@ describe("tutor material", () => {
     const files = [note("1", "Auto: Optics", "refraction and lenses", ["guide"])];
     expect((await send(files, "refraction")).notesText).toContain("lenses");
     expect((await send(files, "momentum")).notesText).toBe("");
+  });
+});
+
+describe("old copies of synced files", () => {
+  it("are skipped when the file itself is saved", async () => {
+    const copy = { id: "1", name: "Auto: Optics", kind: "note" as const, text: "OLD refraction", deadline_ids: ["d"], course_id: "c" };
+    const result = await send({
+      uid: "u", materials: [copy as never], deadlineId: "d", notesText: "", attachments: [],
+      query: "refraction", vault: [{ title: "Optics", text: "NEW refraction" }],
+    });
+    expect(result.notesText).toContain("NEW");
+    expect(result.notesText).not.toContain("OLD");
   });
 });

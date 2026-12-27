@@ -7,11 +7,9 @@ import {
   Database,
   Loader2,
   RefreshCw,
-  ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { friendlyError } from "@/lib/friendlyError";
-import { applyAutoColdReviewChanges, planAutoColdReviews } from "@/lib/autoColdReview";
 import { pickCourseColor } from "@/lib/courseColors";
 import { currentSchoolYear } from "@/lib/schoolYear";
 import {
@@ -22,55 +20,41 @@ import {
 } from "@/lib/googleSync";
 import { addIgnoredEventIds, eventIdsToIgnore, fetchStudyProfileId } from "@/lib/settings";
 import { markSynced, useLastSynced, useSyncProgress } from "@/lib/syncState";
-import { tutorHrefForTask } from "@/lib/taskLinks";
 import { useTodayIsoDate, useTodayLabel } from "@/lib/useToday";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { CalendarPicks } from "@/components/CalendarPicks";
 import { TurnedInNotice } from "@/components/TurnedInNotice";
-import { ColdReviewSection } from "@/components/dashboard/ColdReviewSection";
 import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostponeSection";
-import { EveningMissionsSection } from "@/components/dashboard/EveningMissionsSection";
 import { RecentSessions } from "@/components/dashboard/RecentSessions";
 import { FirstRunChecklist } from "@/components/dashboard/FirstRunChecklist";
 import { TimeLimit } from "@/components/dashboard/TimeLimit";
-import { TodayPlan } from "@/components/dashboard/TodayPlan";
-import { UpcomingPlan } from "@/components/dashboard/UpcomingPlan";
 import {
-  createColdReviewTask,
   createDeadlineWithSchedule,
   deleteDeadlineAndTasks,
   fetchDashboardSnapshot,
   scheduleTbdDeadline,
   seedSampleStudyData,
   syncScheduleChanges,
-  updateStudyTaskStatus,
   type CourseRecord,
   type DeadlineRecord,
   type StudyTaskRecord,
   type WeaknessLogRecord,
 } from "@/lib/firestore";
-import { UnscheduledPanel } from "@/components/dashboard/UnscheduledPanel";
 import type { GemName } from "@/lib/gems";
 import {
-  addDays,
-  diffDays,
-  isEveningTask,
   rescheduleDeadline,
-  rolloverMissedTasks,
   DEFAULT_STUDY_PROFILE_ID,
   getStudyProfile,
   type DeadlineType,
   type StudyProfileId,
   type ScheduleWarning,
 } from "@/lib/scheduler";
-import { isCurrentReview } from "@/lib/dailyLimit";
 
 export default function DailyDashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const today = useTodayIsoDate();
   const todayLabel = useTodayLabel();
   const lastSynced = useLastSynced(user?.uid);
-  const autoReviewAttempts = useRef<Set<string>>(new Set());
   const lastLoadedAt = useRef(0);
 
   const [courses, setCourses] = useState<CourseRecord[]>([]);
@@ -80,8 +64,6 @@ export default function DailyDashboardPage() {
 
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
-  const [rollingOver, setRollingOver] = useState(false);
-  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [postponingId, setPostponingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const syncProgress = useSyncProgress();
@@ -135,7 +117,7 @@ export default function DailyDashboardPage() {
     const refreshIfStale = () => {
       if (document.visibilityState !== "visible") return;
       if (Date.now() - lastLoadedAt.current < 10 * 60_000) return;
-      if (syncing || rollingOver || busyTaskId || postponingId || deletingId) return;
+      if (syncing || postponingId || deletingId) return;
       fetchDashboardSnapshot(uid)
         .then((snap) => {
           lastLoadedAt.current = Date.now();
@@ -150,39 +132,7 @@ export default function DailyDashboardPage() {
     };
     document.addEventListener("visibilitychange", refreshIfStale);
     return () => document.removeEventListener("visibilitychange", refreshIfStale);
-  }, [user, syncing, rollingOver, busyTaskId, postponingId, deletingId]);
-
-  // Plan automatic Morning Cold Reviews from the study schedule (adds or removes review cards only).
-  useEffect(() => {
-    if (!user || loadedUid !== user.uid) return;
-    const plan = planAutoColdReviews({ deadlines, tasks, weaknessLogs, today });
-
-    const toCreate = plan.toCreate.filter(
-      (r) => !autoReviewAttempts.current.has(`c:${r.id}`)
-    );
-    const toDelete = plan.toDelete.filter(
-      (id) => !autoReviewAttempts.current.has(`d:${id}`)
-    );
-    if (toCreate.length === 0 && toDelete.length === 0) return;
-
-    toCreate.forEach((r) => autoReviewAttempts.current.add(`c:${r.id}`));
-    toDelete.forEach((id) => autoReviewAttempts.current.add(`d:${id}`));
-
-    applyAutoColdReviewChanges(user.uid, { toCreate, toDelete })
-      .then(() => {
-        setTasks((prev) => {
-          const removed = new Set(toDelete);
-          const have = new Set(prev.map((t) => t.id));
-          return [
-            ...prev.filter((t) => !removed.has(t.id)),
-            ...toCreate.filter((r) => !have.has(r.id)),
-          ];
-        });
-      })
-      .catch(() => {
-        // Reviews are a bonus; if saving fails the rest of the plan still works.
-      });
-  }, [user, loadedUid, deadlines, tasks, weaknessLogs, today]);
+  }, [user, syncing, postponingId, deletingId]);
 
   const loadingData = Boolean(user) && loadedUid !== user?.uid;
   const activeCourses = useMemo(() => (user ? courses : []), [user, courses]);
@@ -191,201 +141,11 @@ export default function DailyDashboardPage() {
     () => (user ? tasks.filter((t) => !t.unscheduled) : []),
     [user, tasks]
   );
-  const activeWeaknessLogs = useMemo(
-    () => (user ? weaknessLogs : []),
-    [user, weaknessLogs]
-  );
 
   const courseMap = useMemo(
     () => new Map(activeCourses.map((c) => [c.id, c])),
     [activeCourses]
   );
-
-  // Standalone Morning Cold Review cards (today's + any pending cold reviews)
-  const coldReviews = useMemo(
-    () =>
-      activeTasks.filter(
-        (t) =>
-          t.task_type === "COLD_REVIEW" &&
-          t.status !== "ROLLED_OVER" &&
-          isCurrentReview(t, today)
-      ),
-    [activeTasks, today]
-  );
-
-  // Today's active Evening Study Missions
-  const todayEveningMissions = useMemo(
-    () =>
-      activeTasks.filter(
-        (t) => t.scheduled_date === today && isEveningTask(t)
-      ),
-    [activeTasks, today]
-  );
-
-  // 14d & 30d Finals Boss Recall count
-  const recallCounts = useMemo(() => {
-    const active = activeTasks.filter(
-      (t) => t.is_finals_recall && t.status === "PENDING"
-    );
-    return {
-      recall14: active.filter((t) => t.stage_name.startsWith("14-Day")).length,
-      recall30: active.filter((t) => t.stage_name.startsWith("30-Day")).length,
-    };
-  }, [activeTasks]);
-
-  // Earliest unfinished study task, used by the setup checklist
-  const firstTaskHref = useMemo(() => {
-    const first = activeTasks
-      .filter((t) => t.status === "PENDING" && t.task_type !== "COLD_REVIEW")
-      .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date))[0];
-    return first ? tutorHrefForTask(first, courseMap.get(first.course_id)?.name) : null;
-  }, [activeTasks, courseMap]);
-
-  // Evening tasks from earlier days that were never finished
-  const missedCount = useMemo(
-    () =>
-      activeTasks.filter(
-        (t) =>
-          t.status === "PENDING" &&
-          isEveningTask(t) &&
-          diffDays(t.scheduled_date, today) > 0
-      ).length,
-    [activeTasks, today]
-  );
-
-  // Simple progress numbers for the "Your week" card
-  const progress = useMemo(() => {
-    const completed = activeTasks.filter((t) => t.status === "COMPLETED");
-    const doneDates = new Set(completed.map((t) => t.scheduled_date));
-
-    let weekDone = 0;
-    for (const t of completed) {
-      const age = diffDays(t.scheduled_date, today);
-      if (age >= 0 && age < 7) weekDone += 1;
-    }
-
-    // Streak: consecutive days with at least one finished task, ending today
-    // (or yesterday, so the streak doesn't reset before you've studied today).
-    let cursor = doneDates.has(today) ? today : addDays(today, -1);
-    let streak = 0;
-    while (doneDates.has(cursor) && streak < 365) {
-      streak += 1;
-      cursor = addDays(cursor, -1);
-    }
-
-    return {
-      streak,
-      weekDone,
-      weakFixed: activeWeaknessLogs.filter((w) => w.resolved).length,
-    };
-  }, [activeTasks, activeWeaknessLogs, today]);
-
-  const handleToggleTaskStatus = async (task: StudyTaskRecord) => {
-    if (!user) return;
-    const nextStatus = task.status === "COMPLETED" ? "PENDING" : "COMPLETED";
-    setBusyTaskId(task.id);
-    setErrorBanner(null);
-    try {
-      await updateStudyTaskStatus(user.uid, task.id, nextStatus);
-      setTasks((prev) =>
-        prev.map((item) =>
-          item.id === task.id ? { ...item, status: nextStatus } : item
-        )
-      );
-    } catch (err) {
-      setErrorBanner(
-        friendlyError(err, "Couldn't update that task. Please try again.")
-      );
-    } finally {
-      setBusyTaskId(null);
-    }
-  };
-
-  const handleCreateColdReview = async (payload: {
-    courseId: string;
-    stageName: string;
-    prompt: string;
-    recommendedGem: GemName;
-  }) => {
-    if (!user) return;
-    setErrorBanner(null);
-    try {
-      const created = await createColdReviewTask({
-        uid: user.uid,
-        courseId: payload.courseId,
-        scheduledDate: today,
-        stageName: payload.stageName,
-        prompt: payload.prompt,
-        recommendedGem: payload.recommendedGem,
-      });
-      setTasks((prev) => [created, ...prev]);
-      setStatusBanner(`Added Morning Cold Review "${created.stage_name}".`);
-    } catch (err) {
-      setErrorBanner(
-        friendlyError(err, "Couldn't save that review. Please try again.")
-      );
-    }
-  };
-
-  const handleMissedTodayRollover = async () => {
-    if (!user) return;
-    setRollingOver(true);
-    setErrorBanner(null);
-    setStatusBanner(null);
-
-    try {
-      // Saved data, not the screen: another tab or device may have changed the plan.
-      const latest = await fetchDashboardSnapshot(user.uid);
-      const hasPastMissed = latest.tasks.some(
-        (t) =>
-          t.status === "PENDING" &&
-          isEveningTask(t) &&
-          diffDays(t.scheduled_date, today) > 0
-      );
-      const hasTodayPending = latest.tasks.some(
-        (t) =>
-          t.status === "PENDING" &&
-          isEveningTask(t) &&
-          t.scheduled_date === today
-      );
-
-      // If past missed tasks exist and today has no pending tasks, roll them onto today.
-      // If today still has incomplete pending tasks, "Missed Today" rolls today + past forward starting tomorrow.
-      const effectiveAnchor =
-        hasPastMissed && !hasTodayPending ? today : addDays(today, 1);
-
-      const result = rolloverMissedTasks(latest.tasks, {
-        today: effectiveAnchor,
-        deadlines: latest.deadlines,
-        profile,
-      });
-
-      if (result.rolledOverCount === 0) {
-        setStatusBanner("No uncompleted tasks to roll over right now.");
-        setWarnings([]);
-        return;
-      }
-
-      const saved = await syncScheduleChanges({
-        uid: user.uid,
-        previousTaskIds: latest.tasks.map((t) => t.id),
-        previousTasks: latest.tasks,
-        nextTasks: result.tasks,
-      });
-
-      setTasks(saved);
-      setWarnings(result.warnings);
-      setStatusBanner(
-        `Moved ${result.placedCount} of ${result.rolledOverCount} missed task(s) forward, starting ${effectiveAnchor}.`
-      );
-    } catch (err) {
-      setErrorBanner(
-        friendlyError(err, "Couldn't move your missed tasks. Please try again.")
-      );
-    } finally {
-      setRollingOver(false);
-    }
-  };
 
   const handlePostponeDeadline = async (
     deadline: DeadlineRecord,
@@ -663,18 +423,10 @@ export default function DailyDashboardPage() {
       {/* Page Header & Action Bar */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#27272A] pb-6">
         <div>
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-400">
-            <span className="rounded-md border border-[#27272A] bg-[#111114] px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-300">
-              {todayLabel} ({today})
-            </span>
-            <span className="text-zinc-600">•</span>
-            <span>Up to {profile.maxTasksPerDay} evening missions a day</span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-            Daily Dashboard
-          </h1>
+          <p className="mb-2 text-xs tabular-nums text-zinc-400">{todayLabel} ({today})</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Today</h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Start with a morning review, then work through tonight&rsquo;s missions.
+            {lastSynced ? `Last synced ${new Date(lastSynced).toLocaleString()}` : "Sync to bring in your classes and tests."}
           </p>
         </div>
 
@@ -700,17 +452,12 @@ export default function DailyDashboardPage() {
 
           <button
             type="button"
-            disabled={!user || rollingOver || loadingData}
-            onClick={() => void handleMissedTodayRollover()}
+            disabled={!user || syncing || loadingData}
+            onClick={() => void handleSyncGoogle()}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#27272A] bg-[#111114] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-[#18181B] hover:text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-            title="Rolls uncompleted tasks forward"
           >
-            {rollingOver ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5 text-zinc-400" />
-            )}
-            Move missed tasks
+            {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 text-zinc-400" />}
+            {syncing ? "Syncing..." : "Sync"}
           </button>
         </div>
       </div>
@@ -783,8 +530,6 @@ export default function DailyDashboardPage() {
         />
       ) : null}
 
-      {user ? <UnscheduledPanel tasks={tasks} deadlines={deadlines} today={today} /> : null}
-
       {/* Loading / Auth Gate */}
       {authLoading || loadingData ? (
         <div className="space-y-4">
@@ -808,134 +553,35 @@ export default function DailyDashboardPage() {
         </div>
       ) : (
         <>
-          {user && !loadingData ? (
-            <TimeLimit tasks={activeTasks} today={today} courseName={(id) => courseMap.get(id)?.name} />
-          ) : null}
+          <TimeLimit />
 
-          <TodayPlan
-            coldReviews={coldReviews}
-            todayMissions={todayEveningMissions}
-            allTasks={activeTasks}
-            courseMap={courseMap}
-            today={today}
-            missedCount={missedCount}
-            syncing={syncing}
-            rollingOver={rollingOver}
-            lastSynced={lastSynced}
-            onSync={() => void handleSyncGoogle()}
-            onRollover={() => void handleMissedTodayRollover()}
-          />
-
-<FirstRunChecklist
+          <FirstRunChecklist
             uid={user.uid}
             hasDeadlines={activeDeadlines.length > 0}
-            hasCompletedMission={activeTasks.some((t) => t.status === "COMPLETED")}
+            hasCompletedMission={tasks.some((t) => t.status === "COMPLETED")}
             syncing={syncing}
             onSync={() => void handleSyncGoogle()}
-            firstTaskHref={firstTaskHref}
+            firstTaskHref={activeDeadlines.length > 0 ? "/study?start=1" : null}
           />
 
-          {/* Top Section: Standalone Morning Cold Review Cards */}
-          <ColdReviewSection
-            coldReviews={coldReviews}
-            courseMap={courseMap}
-            busyTaskId={busyTaskId}
-            onToggleStatus={handleToggleTaskStatus}
-            onCreateColdReview={handleCreateColdReview}
-          />
-
-          {/* Main Grid: Evening Study Missions Grouped by Class + Finals Recall Sidebar */}
-          <div className="grid gap-6 lg:grid-cols-3">
-            <div className="space-y-6 lg:col-span-2">
-              <EveningMissionsSection
-                todayMissions={todayEveningMissions}
-                courseMap={courseMap}
-                busyTaskId={busyTaskId}
-                onToggleStatus={handleToggleTaskStatus}
-                maxPerNight={profile.maxTasksPerDay}
-              />
-              <UpcomingPlan
-                tasks={activeTasks}
-                deadlines={activeDeadlines}
-                courseMap={courseMap}
-                today={today}
-              />
-            <div id="deadlines" className="scroll-mt-20">
-          <DeadlinesPostponeSection
-            deadlines={activeDeadlines}
-            courses={activeCourses}
-            courseMap={courseMap}
-            tasks={activeTasks}
-            today={today}
-            profileId={profileId}
-            postponingId={postponingId}
-            deletingId={deletingId}
-            onPostponeDeadline={handlePostponeDeadline}
-            onScheduleTbdDeadline={handleScheduleTbdDeadline}
-            onDeleteDeadline={handleDeleteDeadline}
-            onCreateDeadline={handleCreateDeadline}
-          />
-          </div>
-            </div>
-
-            <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-              <RecentSessions />
-              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
-                <h2 className="text-sm font-medium text-white">Your week</h2>
-                <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-                  <div>
-                    <p className="text-2xl font-semibold tabular-nums text-white">
-                      {progress.streak}
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-500">day streak</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-semibold tabular-nums text-white">
-                      {progress.weekDone}
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-500">done this week</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-semibold tabular-nums text-white">
-                      {progress.weakFixed}
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-500">weak spots fixed</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-6">
-                <div className="mb-3 flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-zinc-400" />
-                  <h2 className="text-sm font-medium text-white">Spaced recall</h2>
-                </div>
-                <p className="text-xs leading-relaxed text-zinc-400">
-                  Every quiz, exam, and final adds recall sessions 14 and 30 days later, aimed at the mistakes you haven&rsquo;t fixed yet.
-                </p>
-                <div className="mt-4 space-y-2 border-t border-[#27272A] pt-3 text-xs">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Recall at +14 days</span>
-                    <span className="font-mono tabular-nums text-zinc-200">
-                      {recallCounts.recall14} queued
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Recall at +30 days</span>
-                    <span className="font-mono tabular-nums text-zinc-200">
-                      {recallCounts.recall30} queued
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Open weak spots</span>
-                    <span className="font-mono tabular-nums text-zinc-200">
-                      {activeWeaknessLogs.filter((w) => !w.resolved).length} open
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </aside>
+          <div id="deadlines" className="scroll-mt-20">
+            <DeadlinesPostponeSection
+              deadlines={activeDeadlines}
+              courses={activeCourses}
+              courseMap={courseMap}
+              tasks={activeTasks}
+              today={today}
+              profileId={profileId}
+              postponingId={postponingId}
+              deletingId={deletingId}
+              onPostponeDeadline={handlePostponeDeadline}
+              onScheduleTbdDeadline={handleScheduleTbdDeadline}
+              onDeleteDeadline={handleDeleteDeadline}
+              onCreateDeadline={handleCreateDeadline}
+            />
           </div>
 
+          <RecentSessions />
         </>
       )}
     </div>

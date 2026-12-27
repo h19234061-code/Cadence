@@ -138,14 +138,14 @@ export function FirstRunChecklist({
           <StepMark done={missionDone} number={3} />
           <div className="min-w-0 flex-1">
             <p className={`text-sm font-medium ${missionDone ? "text-zinc-400" : "text-zinc-100"}`}>
-              Start your first mission
+              Do your first study session
             </p>
             {!missionDone ? (
               <>
                 <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
                   {hasDeadlines
-                    ? "Your plan is ready. Open a mission and your tutor takes it from there."
-                    : "Once you have a deadline, your plan builds itself and the first mission shows up here."}
+                    ? "Your test is in. Start a session and follow the steps."
+                    : "Once you have a test, you can start a session here."}
                 </p>
                 {firstTaskHref ? (
                   <div className="mt-3">
@@ -154,7 +154,7 @@ export function FirstRunChecklist({
                       onClick={() => markMissionStarted(uid)}
                       className={secondaryButton}
                     >
-                      Start my first mission
+                      Start studying
                     </Link>
                   </div>
                 ) : null}

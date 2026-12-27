@@ -17,15 +17,13 @@ import {
   type MaterialRecord,
 } from "@/lib/materials";
 import { extractPages, MAX_OFFICE_BYTES } from "@/features/vault/extract";
-import { deletedSources, saveVaultItems } from "@/features/vault/repository";
+import { saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
 
 export { relevantExcerpt };
 
 const DRIVE = "https://www.googleapis.com/drive/v3/files";
 const AUTO = "Auto: ";
-/** The chat route sends 20,000 characters of notes, shared by every saved file. */
-const NOTE_CHARS = 4_800;
 const MAX_INLINE_BYTES = 2.5 * 1024 * 1024;
 
 export interface DriveRef {
@@ -346,7 +344,7 @@ async function askGemini<T>(key: string, body: object): Promise<T> {
 }
 
 /**
- * Saves every readable file of a class that has a study guide to the Vault and to its tests,
+ * Saves every readable file of a class that has a study guide to the Vault,
  * sorted by the guide's topics. Gemini is only asked about a guide whose topics can't be read
  * directly, and nothing waits on it. Returns a sentence for the sync banner.
  */
@@ -380,7 +378,6 @@ async function checkClassFiles(params: {
 
   const materials = await fetchMaterials(uid);
   const notes: string[] = [];
-  let added = 0;
   /** Files with no usable text, and why. */
   const skipped: Array<{ course: string; name: string; why: string }> = [];
   let blocked = false;
@@ -504,9 +501,6 @@ async function checkClassFiles(params: {
           materials: p.files.map((f) => ({ driveFile: { driveFile: { id: f.id, title: f.title } } })),
         }))
       );
-      const past = new Set(deadlines.filter((d) => d.due_date && d.due_date < today).map((d) => d.id));
-      const deleted = await deletedSources(uid);
-      if (!deleted.ok) throw new Error(deleted.error.message);
       const batch: Unit[] = [];
       const flush = async () => {
         if (batch.length === 0) return;
@@ -528,31 +522,6 @@ async function checkClassFiles(params: {
         );
         if (!saved.ok) throw new Error(saved.error.message);
         for (const unit of units) {
-          if (!deleted.value.has(`classroom-file:${unit.id}`)) {
-            let start = 0;
-            for (const guide of guides) {
-              const own = unit.topics.some((t) => t >= start && t < start + guide.topics.length);
-              start += guide.topics.length;
-              // A file that fits no topic goes to every test, so nothing is left out.
-              if (!own && unit.topics.length > 0) continue;
-              for (const deadlineId of guide.deadlineIds) {
-                const name = `${AUTO}${unit.title}`.slice(0, 120);
-                if (past.has(deadlineId)) continue;
-                if (materials.some((m) => m.name === name && m.deadline_ids.includes(deadlineId))) continue;
-                materials.push(
-                  await saveNoteMaterial({
-                    uid,
-                    courseId: course.id,
-                    deadlineId,
-                    name,
-                    text: relevantExcerpt(unit.text, guide.topics, NOTE_CHARS),
-                    existing: materials,
-                  })
-                );
-                added += 1;
-              }
-            }
-          }
           // Remembered only once it's saved, so a failed file is tried again.
           memory.verdicts[unit.id] = { stamp: unit.stamp, topics: unit.topics };
         }
@@ -627,7 +596,6 @@ async function checkClassFiles(params: {
   }
 
   return [
-    added > 0 ? ` Added ${added} class file(s) to the tutor's material.` : "",
     ...notes,
     aiOff ? ` Gemini wasn't available (${aiOff}) Your files were still checked.` : "",
     noGuide.length > 0 ? ` No study guide found in: ${listNames(noGuide)}.` : "",

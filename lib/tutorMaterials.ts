@@ -15,11 +15,13 @@ const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).fi
  * Adds saved notes, most related to the current topic first, until the chat route's limit.
  * Matched class files (named "Auto:") from elsewhere in the class are added when they fit the topic.
  */
-function addNotes(typed: string, materials: MaterialRecord[], attached: MaterialRecord[], query: string): string {
+function addNotes(typed: string, materials: MaterialRecord[], attached: MaterialRecord[], query: string, vault: Array<{ title: string }>): string {
+  // Older syncs saved a second copy of each file. The Vault's own file is newer, so it wins.
+  const copies = new Set(vault.map((f) => `Auto: ${f.title}`.slice(0, 120)));
   const words = [...new Set(wordsOf(query))];
   const own = new Set(attached.map((m) => m.id));
   const ranked = materials
-    .filter((m) => m.kind === "note" && !typed.includes(`--- ${m.name} ---`))
+    .filter((m) => m.kind === "note" && !copies.has(m.name) && !typed.includes(`--- ${m.name} ---`))
     .map((m) => {
       const body = `${m.name} ${m.text}`.toLowerCase();
       return { m, own: own.has(m.id), score: words.filter((w) => body.includes(w)).length };
@@ -88,7 +90,7 @@ export async function withSavedMaterial(params: {
   const { uid, materials, deadlineId, load = loadMaterialFile } = params;
   const attached = deadlineId ? materialsForItem(materials, deadlineId).attached : [];
   const saved = deadlineId
-    ? addNotes(params.notesText, materials, attached, params.query ?? "")
+    ? addNotes(params.notesText, materials, attached, params.query ?? "", params.vault ?? [])
     : params.notesText;
   const notesText = addVault(saved, params.vault ?? [], params.query ?? "");
 

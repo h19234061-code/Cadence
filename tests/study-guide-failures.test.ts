@@ -68,13 +68,7 @@ describe("study guide matching", () => {
   it("keeps going when one class's guide can't be opened", async () => {
     const message = await run();
     expect(message).toContain("blocked");
-    expect(savedNames()).toEqual(["Auto: Study guide - Study guide", "Auto: lesson"]);
-  });
-
-  it("doesn't bring a deleted file back into the tutor's material", async () => {
-    mocks.deleted = new Set(["classroom-file:lesson"]);
-    await run();
-    expect(savedNames()).not.toContain("Auto: lesson");
+    expect(savedNames()).toEqual(["Auto: Study guide - Study guide"]);
   });
 
   it("links a guide to the only upcoming test and saves it there", async () => {
@@ -122,7 +116,6 @@ describe("study guide matching", () => {
     const message = await run();
     expect(asked).toBe(0);
     expect(message).toContain("2 topics (Topic 2: Naming Compounds; Topic 3: Waves), 1 of 1 files saved (1 unsorted)");
-    expect(savedNames()).toContain("Auto: lesson");
   });
 
   it("saves the guide once, so deleting it sticks", async () => {
