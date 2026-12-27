@@ -84,6 +84,18 @@ describe("study guide matching", () => {
     expect(guide[0].text).toContain("waves and interference");
   });
 
+  it("names the files it skipped and says why", async () => {
+    const base = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.includes("/lesson") && url.includes("fields=")
+        ? new Response(JSON.stringify({ mimeType: "application/vnd.ms-powerpoint" }))
+        : url.includes("/lesson")
+          ? new Response("old slides")
+          : base(url, init)
+    );
+    expect(await run()).toContain("lesson (old .ppt format, save it as .pptx or PDF)");
+  });
+
   it("saves the guide once, so deleting it sticks", async () => {
     await run();
     mocks.note.mockClear();

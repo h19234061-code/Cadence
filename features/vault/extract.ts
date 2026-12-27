@@ -1,16 +1,25 @@
+import { OFFICE_NAME, officePages } from "./officeText";
+
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-export const ACCEPT = ".pdf,.txt,.md";
+/** Slides are often large because of pictures, which are skipped anyway. */
+export const MAX_OFFICE_BYTES = 40 * 1024 * 1024;
+export const ACCEPT = ".pdf,.pptx,.ppsx,.docx,.txt,.md";
 const TIMEOUT_MS = 30_000;
 
 /** Returns one string per page. Throws a readable reason. */
 export async function extractPages(file: File): Promise<string[]> {
-  if (file.size > MAX_FILE_BYTES) throw new Error("The file is over 10 MB.");
+  const isOffice = OFFICE_NAME.test(file.name);
+  const limit = isOffice ? MAX_OFFICE_BYTES : MAX_FILE_BYTES;
+  if (file.size > limit) throw new Error(`The file is over ${limit / 1024 / 1024} MB.`);
   const isPdf = file.type === "application/pdf";
-  if (!isPdf && !/\.(txt|md)$/i.test(file.name)) throw new Error("Only PDF, TXT and MD files work.");
+  if (!isPdf && !isOffice && !/\.(txt|md)$/i.test(file.name)) {
+    throw new Error("Only PDF, PowerPoint (.pptx), Word (.docx), TXT and MD files work.");
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stop: () => void = () => {};
   const read = async (): Promise<string[]> => {
+    if (isOffice) return officePages(await file.arrayBuffer(), file.name);
     if (!isPdf) return [await file.text()];
     const pdfjs = await import("pdfjs-dist");
     pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -31,7 +40,7 @@ export async function extractPages(file: File): Promise<string[]> {
         timer = setTimeout(() => reject(new Error("Reading the file timed out.")), TIMEOUT_MS);
       }),
     ]);
-    if (!pages.join("").trim()) throw new Error("No text found. It may be a scanned PDF.");
+    if (!pages.join("").trim()) throw new Error("No text found. It may be a scan or only pictures.");
     return pages;
   } finally {
     clearTimeout(timer);
