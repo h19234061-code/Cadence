@@ -330,7 +330,7 @@ export async function matchStudyGuides(params: {
   classFiles: ClassFiles[];
 }): Promise<string> {
   const { uid, token, today, courses, deadlines, classFiles } = params;
-  if (!classFiles.some((c) => c.posts.length > 0)) return "";
+  if (!classFiles.some((c) => c.posts.length > 0)) return " Classroom returned no class posts to check.";
   const key = readGeminiKey();
   if (!key) return " Add your Gemini key in Settings to match study guides.";
 
@@ -344,16 +344,24 @@ export async function matchStudyGuides(params: {
   const unmatched = new Set<string>();
   let waiting = false;
   let blocked = false;
+  /** Classes where nothing looked like a study guide. */
+  const noGuide: string[] = [];
 
   for (const { courseName, posts } of classFiles) {
     try {
       const course = courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
-      if (!course) continue;
+      if (!course) {
+        if (posts.some((p) => isStudyGuide(p.title))) notes.push(` ${courseName}: no matching class in Cadence.`);
+        continue;
+      }
       const uploaded = materials.filter(
         (m) => m.course_id === course.id && !m.name.startsWith(AUTO) && isStudyGuide(m.name)
       );
       const posted = posts.filter((p) => isStudyGuide(p.title));
-      if (uploaded.length + posted.length === 0) continue;
+      if (uploaded.length + posted.length === 0) {
+        if (posts.length > 0) noGuide.push(course.name);
+        continue;
+      }
 
       const memoryKey = `cadence_match_${uid}_${course.id}`;
       const memory = readMemory(memoryKey);
@@ -431,7 +439,10 @@ export async function matchStudyGuides(params: {
         }
       }
       const topics = guides.flatMap((g) => g.topics);
-      if (topics.length === 0) continue;
+      if (topics.length === 0) {
+        notes.push(` ${course.name}: found the study guide but got no topics from it.`);
+        continue;
+      }
       const topicsKey = JSON.stringify(guides);
       if (memory.topicsKey !== topicsKey) {
         memory.topicsKey = topicsKey;
@@ -446,6 +457,11 @@ export async function matchStudyGuides(params: {
           id: p.postId,
           materials: p.files.map((f) => ({ driveFile: { driveFile: { id: f.id, title: f.title } } })),
         }))
+      );
+      const links = posts.filter((p) => p.hasOther).length;
+      notes.push(
+        ` ${course.name}: ${topics.length} topics, ${posts.length} posts, ${files.length} attached files to check` +
+          (links > 0 ? `, ${links} posts with links or videos that aren't opened.` : ".")
       );
       const batch: Unit[] = [];
       const judge = async () => {
@@ -584,11 +600,13 @@ export async function matchStudyGuides(params: {
   return [
     added > 0 ? ` Added ${added} class file(s) to the tutor's material.` : "",
     ...notes,
+    noGuide.length > 0 ? ` No study guide found in: ${listNames(noGuide)}.` : "",
     blocked ? " Some Drive files were blocked: allow Drive access and check the Drive API is on." : "",
     skipped.size > 0
       ? ` Skipped ${skipped.size} file(s): ${listNames(Array.from(skipped, ([name, why]) => `${name} (${why})`))}.`
       : "",
     unmatched.size > 0 ? ` Read, but not matched to your topics: ${listNames([...unmatched])}.` : "",
     waiting ? " More items are waiting: sync again to continue." : "",
+    " Class file check finished.",
   ].join("");
 }

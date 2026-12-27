@@ -335,9 +335,10 @@ export default function DeadlinesPage() {
       setCalendarPicks(result.picks);
       setTurnedIn(result.turnedIn ?? []);
       setWarnings(result.warnings ?? []);
-      setStatusBanner(describeSyncResult(result));
+      const checking = result.studyGuides ? " Checking class files, keep this page open…" : "";
+      setStatusBanner(`${describeSyncResult(result)}${checking}`);
       void result.studyGuides?.then((note) => {
-        if (note) setStatusBanner((banner) => `${banner ?? ""}${note}`);
+        setStatusBanner((banner) => `${(banner ?? "").replace(checking, "")}${note}`);
       });
     } catch (err) {
       setErrorBanner(
