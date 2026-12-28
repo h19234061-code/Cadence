@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cardStart, makeFileCards, PART } from "@/lib/makeCards";
+import { guideTopics } from "@/lib/guideTopics";
+import { cardStart, inText, makeFileCards, PART } from "@/lib/makeCards";
 import { isWorksheet } from "@/lib/session";
 import { sortWithAi } from "@/lib/sortWithAi";
 
@@ -29,5 +30,22 @@ describe("making cards from a file", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ matches }))));
     const files = ["a", "b"].map((id) => ({ id, title: id, text: "t" }));
     expect(await sortWithAi("key", [{ id: "t0", name: "A" }, { id: "t1", name: "B" }], files)).toEqual({ a: "t1" });
+  });
+});
+
+describe("works for any subject", () => {
+  it("reads topics headed other ways", () => {
+    expect(guideTopics("Module 1: Cells\nChapitre 2 : La Révolution")).toEqual(["Module 1: Cells", "Chapitre 2: La Révolution"]);
+  });
+
+  it("drops a copied question that isn't in the worksheet", () => {
+    const sheet = "1. Solve 2x + 3 = 7 for x.\nAnswer: 2";
+    expect(inText("Solve 2x + 3 = 7 for x", sheet)).toBe(true);
+    expect(inText("What is the slope of a parallel line?", sheet)).toBe(false);
+  });
+
+  it("lets your own switch decide what is a worksheet", () => {
+    expect(isWorksheet({ title: "Algebra worksheet", sheet: false })).toBe(false);
+    expect(isWorksheet({ title: "Page 4", sheet: true })).toBe(true);
   });
 });

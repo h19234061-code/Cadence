@@ -15,6 +15,8 @@ export interface TestPlan {
   placed: Record<string, string>;
   /** Files that already had cards made: file id to the version they were made from. */
   carded: Record<string, string>;
+  /** File id to your answer to "is this a worksheet?". */
+  sheets?: Record<string, boolean>;
   /** The last day each topic had a finished session. */
   done?: Record<string, string>;
 }
@@ -56,7 +58,7 @@ export async function fetchPlan(uid: string, deadlineId: string): Promise<TestPl
   const snap = await getDoc(planDoc(uid, deadlineId));
   if (!snap.exists()) return null;
   const data = snap.data() as Partial<TestPlan>;
-  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {} };
+  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {} };
 }
 
 /** Records one file without overwriting changes made to the rest of the plan meanwhile. */

@@ -15,10 +15,12 @@ export interface Session {
 }
 
 // Not a bare "solutions": that is also a chemistry topic.
-const WORKSHEET = /work ?sheet|exercise|practice|problem set|quiz|drill|solved|answer(s| key| sheet)|corrig/i;
+const WORKSHEET = /work ?sheet|exercise|exercice|practice|problem set|quiz|drill|solved|answer(s| key| sheet)|corrig/i;
 
 /** Worksheets can hold the answers, so their text stays hidden until you've tried them. */
-export function isWorksheet(file: { title: string; materialRole?: string; text?: string }): boolean {
+export function isWorksheet(file: { title: string; materialRole?: string; text?: string; sheet?: boolean }): boolean {
+  // Your own switch on the file wins over any guess.
+  if (file.sheet !== undefined) return file.sheet;
   const answers = file.text?.match(/^\s*(answer|ans)\s*\d*\s*:/gim)?.length ?? 0;
   return file.materialRole === "worksheets" || WORKSHEET.test(file.title) || answers >= 2;
 }

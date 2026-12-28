@@ -43,6 +43,7 @@ import {
 import type { GemName } from "@/lib/gems";
 import {
   rescheduleDeadline,
+  toCalendarDate,
   DEFAULT_STUDY_PROFILE_ID,
   getStudyProfile,
   type DeadlineType,
@@ -427,6 +428,10 @@ export default function DailyDashboardPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Today</h1>
           <p className="mt-1 text-sm text-zinc-400">
             {lastSynced ? `Last synced ${new Date(lastSynced).toLocaleString()}` : "Sync to bring in your classes and tests."}
+            {/* Google only opens its sign-in from a tap, so this reminds instead of syncing by itself. */}
+            {lastSynced && today > toCalendarDate(new Date(new Date(lastSynced).getTime() + 2 * 86_400_000)) ? (
+              <span className="block text-amber-200">Sync is overdue. Tap it to get new files.</span>
+            ) : null}
           </p>
         </div>
 

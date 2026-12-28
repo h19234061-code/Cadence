@@ -6,11 +6,11 @@ import { extractPages } from "@/features/vault/extract";
 import type { VaultFile } from "@/features/vault/types";
 import { suggestMaterialRole } from "@/features/vault/roles";
 import { fetchMaterials } from "@/lib/materials";
-import { addCards, saveCard } from "@/lib/cardStore";
+import { addCards, deleteCard, saveCard } from "@/lib/cardStore";
 import { applyMark, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import Session, { readSession } from "@/app/study/Session";
 import { isWorksheet, nextSession, type Session as Planned } from "@/lib/session";
-import { cardStart, makeFileCards, partsLeft } from "@/lib/makeCards";
+import { cardStart, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
 import { onceAcrossTabs } from "@/lib/lock";
 import { sortRequests, sortWithAi } from "@/lib/sortWithAi";
 import { fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
@@ -60,6 +60,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
   const [newTopic, setNewTopic] = useState("");
   const [removing, setRemoving] = useState("");
   const [sorting, setSorting] = useState(false);
+  const [remaking, setRemaking] = useState("");
   const [pasted, setPasted] = useState<Record<string, string>>({});
   const sessionKey = `cadence_session_${uid}_${testId}`;
   const [active, setActive] = useState<Planned | null>(() => readSession(sessionKey, today)?.session ?? null);
@@ -95,9 +96,70 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     setPlan(next);
     await savePlanChange(uid, testId, saved).catch(() => setStatus("That change couldn't be saved. Check your connection."));
   };
-  const setTopics = (topics: Plan["topics"]) => update({ ...planRef.current, topics }, { topics });
+  /** The change is applied again to the latest saved topics, so another device's edits survive. */
+  const changeTopics = async (change: (topics: Plan["topics"]) => Plan["topics"], done?: Record<string, string>) => {
+    const extra = done ? { done } : {};
+    const local = change(planRef.current.topics);
+    planRef.current = { ...planRef.current, topics: local, done: { ...planRef.current.done, ...done } };
+    setPlan(planRef.current);
+    try {
+      const latest = await fetchPlan(uid, testId).catch(() => null);
+      const topics = latest?.topics.length ? change(latest.topics) : local;
+      planRef.current = { ...planRef.current, topics };
+      setPlan(planRef.current);
+      await savePlanChange(uid, testId, { topics, ...extra });
+    } catch {
+      setStatus("That change couldn't be saved. Check your connection.");
+    }
+  };
+  const editTopic = (id: string, edit: (topic: Plan["topics"][number]) => Plan["topics"][number]) =>
+    changeTopics((topics) => topics.map((t) => (t.id === id ? edit(t) : t)));
   const place = (moved: Record<string, string>) =>
     update({ ...planRef.current, placed: { ...planRef.current.placed, ...moved } }, { placed: moved });
+
+  /** One AI request's worth of cards from a file, with copied questions checked against it. */
+  const askForCards = async (file: VaultFile, sheet: boolean, text: string, known: string[]): Promise<CardContent[]> => {
+    const res = await fetch("/api/cards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
+      body: JSON.stringify({ action: "make", count: sheet ? 20 : 8, exact: sheet, text }),
+      signal: AbortSignal.timeout(65_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { cards?: unknown; error?: string };
+    if (!res.ok) throw new Error(data.error ?? "The AI didn't answer.");
+    const made = cleanCards(data.cards, known);
+    // A worksheet question that isn't in the worksheet was rewritten or invented.
+    return sheet ? made.filter((c) => inText(c.question, file.text)) : made;
+  };
+  const sheetOf = (file: VaultFile) => isWorksheet({ ...file, sheet: planRef.current.sheets?.[file.id] });
+
+  /** New cards first, so the old ones survive if the AI fails. */
+  const remake = async (file: VaultFile) => {
+    setRemaking("");
+    if (!geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
+    if (!takeCardCalls(today, partsLeft(file.text.length, 0))) return setStatus("Today's AI limit for cards is used up. Try tomorrow.");
+    setStatus(`Remaking cards: ${file.title}`);
+    try {
+      const made: CardContent[] = [];
+      for (let at = 0; at < Math.min(file.text.length, PART * PARTS); at += PART) {
+        made.push(...(await askForCards(file, sheetOf(file), file.text.slice(at, at + PART), made.map((c) => c.question))));
+      }
+      if (made.length === 0) return setStatus("No cards could be made, so the old ones are kept.");
+      const old = cardsRef.current.filter((c) => c.source_id === file.id);
+      const added = await addCards(uid, courseId, made, today, file.id);
+      cardsRef.current = [...cardsRef.current.filter((c) => c.source_id !== file.id), ...added];
+      onAdded(added);
+      for (const c of old) {
+        onDeleted(c.id);
+        await deleteCard(uid, c.id);
+      }
+      await saveCarded(uid, testId, file.id, file.contentHash);
+      planRef.current = { ...planRef.current, carded: { ...planRef.current.carded, [file.id]: file.contentHash } };
+      setStatus("");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "The cards couldn't be remade.");
+    }
+  };
 
   const loadFiles = async () => {
     const result = await fetchClassFiles(uid, courseId);
@@ -151,15 +213,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
             file,
             latest?.startsWith(`${file.contentHash}#`) ? Number(latest.split("#")[1]) : from,
             async (text) => {
-              const res = await fetch("/api/cards", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
-                body: JSON.stringify({ action: "make", count: isWorksheet(file) ? 20 : 8, exact: isWorksheet(file), text }),
-                signal: AbortSignal.timeout(65_000),
-              });
-              const data = (await res.json().catch(() => ({}))) as { cards?: unknown; error?: string };
-              if (!res.ok) throw new Error(data.error ?? "The AI didn't answer.");
-              const part: CardContent[] = cleanCards(data.cards, cardsRef.current.map((c) => c.question));
+              const part = await askForCards(file, sheetOf(file), text, cardsRef.current.map((c) => c.question));
               const added = part.length > 0 ? await addCards(uid, courseId, part, today, file.id) : [];
               cardsRef.current = [...cardsRef.current, ...added];
               onAdded(added);
@@ -239,7 +293,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         session={active}
         storageKey={sessionKey}
         topic={nameOf(active.topicId)}
-        files={files.filter((f) => where.get(f.id) === active.topicId)}
+        files={files.filter((f) => where.get(f.id) === active.topicId).map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }))}
         topicCards={cardsIn(active.topicId)}
         testCards={plan.topics.flatMap((t) => cardsIn(t.id))}
         onChanged={onChanged}
@@ -249,9 +303,8 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
           setActive(null);
         }}
         onRate={(mark) => {
-          const topics = planRef.current.topics.map((t) => (t.id === active.topicId ? { ...t, rated: { mark, day: today } } : t));
-          const done = { [active.topicId]: today };
-          void update({ ...planRef.current, topics, done: { ...planRef.current.done, ...done } }, { topics, done });
+          const id = active.topicId;
+          void changeTopics((topics) => topics.map((t) => (t.id === id ? { ...t, rated: { mark, day: today } } : t)), { [id]: today });
           forgetSession(sessionKey);
           setActive(null);
         }}
@@ -301,7 +354,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         const chosen = "mark" in topic ? topic.mark : undefined;
         const mark = topic.id && "name" in topic ? topicColour(topic as Plan["topics"][number], topicCards, today) : null;
         const setMark = (value: TopicMark | null) =>
-          void setTopics(planRef.current.topics.map((t) => (t.id !== topic.id ? t : value ? { ...t, mark: value } : { id: t.id, name: t.name, ...(t.rated ? { rated: t.rated } : {}) })));
+          void editTopic(topic.id, (t) => (value ? { ...t, mark: value } : { id: t.id, name: t.name, ...(t.rated ? { rated: t.rated } : {}) }));
         return (
           <details key={topic.id} className={BOX}>
             <summary className="text-sm text-white">
@@ -316,14 +369,14 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
                   defaultValue={topic.name}
                   onBlur={(e) => {
                     const name = e.target.value.trim();
-                    if (name && name !== topic.name) void setTopics(planRef.current.topics.map((t) => (t.id === topic.id ? { ...t, name } : t)));
+                    if (name && name !== topic.name) void editTopic(topic.id, (t) => ({ ...t, name }));
                   }}
                 />
                 <button
                   className={BUTTON}
                   onClick={() => {
                     if (removing !== topic.id) return setRemoving(topic.id);
-                    void setTopics(planRef.current.topics.filter((t) => t.id !== topic.id));
+                    void changeTopics((topics) => topics.filter((t) => t.id !== topic.id));
                   }}
                 >
                   {removing === topic.id ? "Tap again to remove" : "Remove"}
@@ -342,8 +395,24 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
               </div>
             )}
             {own.map((f) => (
-              <div key={f.id} className="flex items-center gap-2 text-xs text-zinc-300">
+              <div key={f.id} className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
                 <span className="min-w-0 flex-1 truncate" title={f.title}>{f.title}</span>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={isWorksheet({ ...f, sheet: plan.sheets?.[f.id] })}
+                    onChange={(e) => {
+                      const sheets = { [f.id]: e.target.checked };
+                      void update({ ...planRef.current, sheets: { ...planRef.current.sheets, ...sheets } }, { sheets });
+                    }}
+                  />
+                  Worksheet
+                </label>
+                {cards.some((c) => c.source_id === f.id) && (
+                  <button className={BUTTON} onClick={() => (remaking === f.id ? void remake(f) : setRemaking(f.id))}>
+                    {remaking === f.id ? "Tap again: replaces its cards" : "Remake cards"}
+                  </button>
+                )}
                 <select
                   aria-label={`Topic for ${f.title}`}
                   className="max-w-32 rounded border border-[#27272A] bg-[#09090B] p-1"
@@ -382,7 +451,8 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
           className={BUTTON}
           disabled={!newTopic.trim()}
           onClick={() => {
-            void setTopics([...planRef.current.topics, { id: `u${Date.now()}`, name: newTopic.trim() }]);
+            const added = { id: `u${Date.now()}`, name: newTopic.trim() };
+            void changeTopics((topics) => [...topics.filter((t) => t.id !== added.id), added]);
             setNewTopic("");
           }}
         >

@@ -26,3 +26,12 @@ export async function makeFileCards(
     await remember(at + PART < end ? `${file.contentHash}#${at + PART}` : file.contentHash);
   }
 }
+
+const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** True when nearly every word of a copied question really is in the worksheet. */
+export function inText(question: string, text: string): boolean {
+  const have = new Set(words(text));
+  const asked = words(question);
+  return asked.filter((w) => have.has(w)).length >= asked.length * 0.8;
+}
