@@ -5,7 +5,7 @@ import { useState } from "react";
 import { extractPages } from "@/features/vault/extract";
 import { saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
-import { setHidden, useMissing, type MissingItem } from "@/lib/missingFiles";
+import { approveScan, setHidden, useMissing, type MissingItem } from "@/lib/missingFiles";
 
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B] disabled:opacity-50";
 
@@ -84,8 +84,16 @@ export default function MissingFiles({ uid, courseId, savedSources, onAdded }: P
                 <button className={BUTTON} disabled={busy} onClick={() => { setOpen(open === item.id ? "" : item.id); setPasted(""); setError(""); }}>
                   Add it
                 </button>
+                {item.scan && !record.approved.includes(item.id) && (
+                  <button className={BUTTON} disabled={busy} onClick={() => approveScan(uid, courseId, item.id)}>
+                    Let AI read it
+                  </button>
+                )}
                 <button className={BUTTON} disabled={busy} onClick={() => hide(item.id)}>Don’t need it</button>
               </div>
+              {item.scan && record.approved.includes(item.id) && (
+                <p className="text-xs text-zinc-300">Approved. At your next Sync, Google’s AI reads it with your key.</p>
+              )}
               {open === item.id && (
                 <>
                   <textarea

@@ -7,11 +7,13 @@ import type { VaultFile } from "@/features/vault/types";
 import { suggestMaterialRole } from "@/features/vault/roles";
 import { fetchMaterials } from "@/lib/materials";
 import { addCards, deleteCard, saveCard } from "@/lib/cardStore";
-import { applyMark, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
+import { applyMark, beforeTest, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import MissingFiles from "@/app/study/MissingFiles";
 import Session, { readSession } from "@/app/study/Session";
-import { isWorksheet, nextSession, type Session as Planned } from "@/lib/session";
-import { cardStart, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
+import { setStyle, useKind } from "@/lib/studyStyle";
+import { EXAM_DRILL, GUIDES, type Kind } from "@/lib/subjects";
+import { FINAL_DAYS, isWorksheet, nextSession, type Session as Planned } from "@/lib/session";
+import { cardStart, hasSource, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
 import { onceAcrossTabs } from "@/lib/lock";
 import { sortRequests, sortWithAi } from "@/lib/sortWithAi";
 import { fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
@@ -19,8 +21,8 @@ import { fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTe
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B]";
-/** Files turned into cards before asking, so one visit can't use up your Gemini limit. */
-const PER_VISIT = 5;
+/** Today's AI requests a later test may use. The rest are kept for your nearest one. */
+const LATER_TEST_CALLS = 5;
 const COLOURS: Record<TopicMark, [string, string]> = { RED: ["🔴", "Red"], YELLOW: ["🟡", "Yellow"], GREEN: ["🟢", "Green"] };
 
 /** The daily limit you set on the dashboard, or 0 when there isn't one. */
@@ -44,7 +46,10 @@ interface Props {
   uid: string;
   testId: string;
   testDay: string;
+  /** The nearest test gets today's AI requests first. */
+  nearest?: boolean;
   courseId: string;
+  courseName?: string;
   today: string;
   geminiKey: string;
   cards: StudyCard[];
@@ -53,7 +58,7 @@ interface Props {
   onDeleted: (id: string) => void;
 }
 
-export default function TestPlan({ uid, testId, testDay, courseId, today, geminiKey, cards, onAdded, onChanged, onDeleted }: Props) {
+export default function TestPlan({ uid, testId, testDay, nearest = true, courseId, courseName = "", today, geminiKey, cards, onAdded, onChanged, onDeleted }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [savedSources, setSavedSources] = useState<Set<string>>(new Set());
@@ -66,6 +71,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
   const [remaking, setRemaking] = useState("");
   const [pasted, setPasted] = useState<Record<string, string>>({});
   const sessionKey = `cadence_session_${uid}_${testId}`;
+  const kind = useKind(uid, courseId, courseName);
   const [active, setActive] = useState<Planned | null>(() => readSession(sessionKey, today)?.session ?? null);
   const planRef = useRef<Plan>({ topics: [], placed: {}, carded: {} });
   const cardsRef = useRef(cards);
@@ -83,7 +89,10 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     const changed = plan.topics.flatMap((topic) => {
       const own = cards.filter((c) => c.source_id && where.get(c.source_id) === topic.id);
       const mark = topicColour(topic, own, today);
-      return own.filter((c) => (c.mark ?? null) !== mark).map((c) => applyMark(c, mark, today));
+      return own.flatMap((c) => {
+        const next = beforeTest((c.mark ?? null) !== mark ? applyMark(c, mark, today) : c, today, testDay);
+        return next.mark !== c.mark || next.due !== c.due ? [next] : [];
+      });
     });
     if (changed.length === 0) return;
     Promise.all(changed.map((c) => saveCard(uid, c)))
@@ -122,15 +131,24 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
 
   /** One AI request's worth of cards from a file, with copied questions checked against it. */
   const askForCards = async (file: VaultFile, sheet: boolean, text: string, known: string[]): Promise<CardContent[]> => {
-    const res = await fetch("/api/cards", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
-      body: JSON.stringify({ action: "make", count: sheet ? 20 : 8, exact: sheet, text }),
-      signal: AbortSignal.timeout(65_000),
-    });
+    const request = () =>
+      fetch("/api/cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
+        body: JSON.stringify({ action: "make", count: sheet ? 20 : 8, exact: sheet, style: kind, text }),
+        signal: AbortSignal.timeout(65_000),
+      });
+    let res = await request();
+    // Gemini also limits requests per minute, so wait that out once.
+    if (res.status === 429) {
+      setStatus("Gemini is busy. Trying again in a minute…");
+      await new Promise((done) => setTimeout(done, 61_000));
+      res = await request();
+    }
     const data = (await res.json().catch(() => ({}))) as { cards?: unknown; error?: string };
     if (!res.ok) throw new Error(data.error ?? "The AI didn't answer.");
-    const made = cleanCards(data.cards, known);
+    // A card whose source line isn't in the file can't be trusted.
+    const made = cleanCards(data.cards, known).filter((c) => hasSource(c.source, file.text));
     // A worksheet question that isn't in the worksheet was rewritten or invented.
     return sheet ? made.filter((c) => inText(c.question, file.text)) : made;
   };
@@ -205,12 +223,24 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         return from === null ? [] : [{ file, from }];
       });
       if (todo.length > 0 && !geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
-      for (const [i, { file, from }] of todo.slice(0, PER_VISIT).entries()) {
+      // The topic you're about to study goes first.
+      const first = nextSession(
+        planRef.current.topics.map((t) => ({ id: t.id, mark: null })),
+        planRef.current.done ?? {},
+        today,
+        testDay
+      )?.topicId;
+      todo.sort((a, b) => Number(where.get(b.file.id) === first) - Number(where.get(a.file.id) === first));
+      for (const [i, { file, from }] of todo.entries()) {
         if (!alive || stopped.current) return setStatus("");
-        if (!takeCardCalls(today, partsLeft(file.text.length, from))) {
-          return setStatus(`Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow.`);
+        if (!takeCardCalls(today, partsLeft(file.text.length, from), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) {
+          return setStatus(
+            nearest
+              ? `Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow.`
+              : "The rest of today's AI requests are kept for your nearest test."
+          );
         }
-        setStatus(`Making cards ${i + 1} of ${Math.min(PER_VISIT, todo.length)}: ${file.title}`);
+        setStatus(`Making cards ${i + 1} of ${todo.length}: ${file.title}`);
         await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
           // Another tab may have finished this file since the list was made.
           const latest = (await fetchPlan(uid, testId))?.carded[file.id];
@@ -232,7 +262,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         });
         if (!alive) return;
       }
-      setStatus(todo.length > PER_VISIT ? `${todo.length - PER_VISIT} more files have no cards yet.` : "");
+      setStatus("");
     };
     work().catch((err: unknown) => {
       if (alive) setStatus(`${err instanceof Error ? err.message : "Something went wrong."} Your saved cards still work.`);
@@ -269,7 +299,8 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     done,
     today,
     testDay,
-    dailyMinutes()
+    dailyMinutes(),
+    kind
   );
   const nameOf = (id: string) => plan.topics.find((t) => t.id === id)?.name ?? "";
   const studiedToday = Object.values(done).includes(today);
@@ -300,6 +331,13 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     return Boolean(from) && !from.startsWith(f.contentHash) && cards.some((c) => c.source_id === f.id);
   };
   const stale = files.filter(isStale);
+  const sorted = files.filter((f) => where.get(f.id));
+  const ready = sorted.filter((f) => cards.some((c) => c.source_id === f.id)).length;
+  const testCards = [...plan.topics.flatMap((t) => cardsIn(t.id)), ...cards.filter((c) => !c.source_id)];
+  const unanswered = testCards.filter((c) => !c.last).length;
+  const unstudied = plan.topics.filter((t) => !plan.done?.[t.id]).length;
+  const daysLeft = Math.round((Date.parse(testDay) - Date.parse(today)) / 86_400_000) - FINAL_DAYS;
+  const perDay = Math.ceil(unstudied / Math.max(1, daysLeft));
 
   if (active) {
     return (
@@ -307,12 +345,16 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         uid={uid}
         today={today}
         session={active}
+        testDay={testDay}
         storageKey={sessionKey}
         topic={nameOf(active.topicId)}
-        files={files.filter((f) => where.get(f.id) === active.topicId).map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }))}
+        files={files
+          .filter((f) => (active.final && EXAM_DRILL[active.kind ?? "general"] ? where.get(f.id) : where.get(f.id) === active.topicId))
+          .map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }))}
         topicCards={cardsIn(active.topicId)}
         // Cards you made by hand belong to no file, so they join mixed practice.
-        testCards={[...plan.topics.flatMap((t) => cardsIn(t.id)), ...cards.filter((c) => !c.source_id)]}
+        testCards={testCards}
+        reviewCards={plan.topics.filter((t) => t.id !== active.topicId && plan.done?.[t.id]).flatMap((t) => cardsIn(t.id))}
         onChanged={onChanged}
         onDeleted={onDeleted}
         onClose={() => {
@@ -361,6 +403,29 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
             Add them
           </button>
         </div>
+      )}
+      <label className="flex items-center gap-2 text-xs text-zinc-400">
+        How you study this class
+        <select
+          aria-label="Study style"
+          className="min-w-0 flex-1 rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-zinc-200"
+          value={kind}
+          onChange={(e) => setStyle(uid, courseId, e.target.value as Kind)}
+        >
+          {Object.entries(GUIDES).map(([id, g]) => (
+            <option key={id} value={id}>{g.label}</option>
+          ))}
+        </select>
+      </label>
+      {perDay > 1 && (
+        <p className="text-xs text-amber-200">
+          {unstudied} topics not studied yet. Do {perDay} sessions a day to cover them before the last {FINAL_DAYS} days.
+        </p>
+      )}
+      {sorted.length > 0 && (
+        <p className="text-xs text-zinc-300">
+          Cards ready for {ready} of {sorted.length} files. {unanswered} of {testCards.length} cards never answered.
+        </p>
       )}
       {stale.length > 0 && (
         <p className="text-xs text-amber-200">
@@ -451,9 +516,9 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
                   />
                   Worksheet
                 </label>
-                {cards.some((c) => c.source_id === f.id) && (
+                {(cards.some((c) => c.source_id === f.id) || plan.carded[f.id] === f.contentHash) && (
                   <button className={BUTTON} onClick={() => (remaking === f.id ? void remake(f) : setRemaking(f.id))}>
-                    {remaking === f.id ? "Tap again: replaces its cards" : "Remake cards"}
+                    {remaking === f.id ? "Tap again: replaces its cards" : cards.some((c) => c.source_id === f.id) ? "Remake cards" : "Make cards again"}
                   </button>
                 )}
                 <select

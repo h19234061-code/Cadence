@@ -27,11 +27,18 @@ export async function makeFileCards(
   }
 }
 
-const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+// NFKC makes "C₂H₆" and "C2H6" the same.
+const words = (text: string) => text.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /** True when nearly every word of a copied question really is in the worksheet. */
 export function inText(question: string, text: string): boolean {
   const have = new Set(words(text));
   const asked = words(question);
   return asked.filter((w) => have.has(w)).length >= asked.length * 0.8;
+}
+
+/** True when the card's source line is in the file, word for word (spacing and punctuation aside). */
+export function hasSource(source: string | undefined, text: string): boolean {
+  const line = words(source ?? "");
+  return line.length >= 3 && ` ${words(text).join(" ")} `.includes(` ${line.join(" ")} `);
 }

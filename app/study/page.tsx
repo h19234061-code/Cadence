@@ -8,6 +8,8 @@ import { useTodayIsoDate } from "@/lib/useToday";
 import { fetchDashboardSnapshot, type CourseRecord, type DeadlineRecord } from "@/lib/firestore";
 import { fetchMaterials, loadMaterialFile, type MaterialRecord } from "@/lib/materials";
 import { addCards, deleteCard, fetchCards, saveCard } from "@/lib/cardStore";
+import { readKind } from "@/lib/studyStyle";
+import { hasSource } from "@/lib/makeCards";
 import { cleanCards, dueCards, reviewCard, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
 import { upcomingTests } from "@/lib/testPlan";
 import TestPlan from "@/app/study/TestPlan";
@@ -125,8 +127,15 @@ export default function StudyPage() {
   const make = (source: () => Promise<object>) =>
     run(async () => {
       if (!user) return;
-      const data = await askAi({ action: "make", ...(await source()) });
-      const fresh = cleanCards(data.cards, cards.map((c) => c.question));
+      const from = await source();
+      const style = readKind(user.uid, courseId, courses.find((c) => c.id === courseId)?.name ?? "");
+      const data = await askAi({ action: "make", style, ...from });
+      // Text can be checked line by line; a photo or PDF can't, so those cards show no source.
+      const fresh = cleanCards(data.cards, cards.map((c) => c.question)).flatMap((c) =>
+        "text" in from && typeof from.text === "string"
+          ? hasSource(c.source, from.text) ? [c] : []
+          : [{ question: c.question, answer: c.answer }]
+      );
       if (fresh.length === 0) throw new Error("No new cards could be made from that.");
       const added = await addCards(user.uid, courseId, fresh, today);
       setCards((list) => [...list, ...added]);
@@ -142,7 +151,7 @@ export default function StudyPage() {
 
   const grade = (value: CardGrade) => {
     if (!user || !card) return;
-    const next = reviewCard(card, value, today);
+    const next = reviewCard(card, value, today, test?.course_id === card.course_id ? test.due_date : undefined);
     setMessage("");
     setCards((list) => list.map((c) => (c.id === next.id ? next : c)));
     // A missed card comes round again before the session ends.
@@ -206,6 +215,7 @@ export default function StudyPage() {
           ) : (
             <>
               <p className="whitespace-pre-wrap rounded-lg bg-[#09090B] p-3 text-sm text-zinc-200">{card.answer}</p>
+              <p className="text-xs text-zinc-400">{card.source ? `In your notes: “${card.source}”` : "Not checked against your notes."}</p>
               <div className="flex flex-wrap gap-2">
                 {GRADES.map(([value, label]) => (
                   <button key={value} className={BUTTON} disabled={busy} onClick={() => grade(value)}>{label}</button>
@@ -251,7 +261,9 @@ export default function StudyPage() {
               uid={user.uid}
               testId={test.id}
               testDay={test.due_date}
+              nearest={test.id === tests[0]?.id}
               courseId={courseId}
+              courseName={courses.find((c) => c.id === courseId)?.name}
               today={today}
               geminiKey={geminiKey ?? ""}
               cards={cards}

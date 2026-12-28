@@ -6,6 +6,8 @@ export interface CardContent {
   question: string;
   /** The key points a correct answer needs. */
   answer: string;
+  /** The line of your notes that proves the answer. Cards made before this have none. */
+  source?: string;
 }
 
 export interface StudyCard extends CardContent {
@@ -30,7 +32,7 @@ export function plusDays(day: string, days: number): string {
 }
 
 /** Missed comes back tomorrow, partly after a short gap, got it after a longer one. */
-export function reviewCard(card: StudyCard, grade: CardGrade, today: string): StudyCard {
+export function reviewCard(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
   // Getting it before it's due proves little: cramming, or a retry right after a miss,
   // must not push the card further away.
   if (grade === "GOT" && card.due > today) return card.last === "MISSED" ? card : { ...card, last: grade };
@@ -41,7 +43,17 @@ export function reviewCard(card: StudyCard, grade: CardGrade, today: string): St
         ? Math.max(1, Math.floor(card.interval_days / 2))
         : Math.min(MAX_GAP, card.interval_days ? Math.ceil(card.interval_days * 2.5) : 2);
   const capped = Math.min(gap, card.mark === "RED" ? 1 : card.mark === "YELLOW" ? 3 : MAX_GAP);
-  return { ...card, last: grade, interval_days: capped, due: plusDays(today, Math.max(1, capped)) };
+  const next = { ...card, last: grade, interval_days: capped, due: plusDays(today, Math.max(1, capped)) };
+  return beforeTest(next, today, testDay);
+}
+
+/** A review after the test is no use, so it moves to the day before (never earlier than tomorrow). */
+export function beforeTest(card: StudyCard, today: string, testDay?: string): StudyCard {
+  if (!testDay || testDay <= today || card.due < testDay) return card;
+  const dayBefore = plusDays(testDay, -1);
+  const tomorrow = plusDays(today, 1);
+  const due = dayBefore > tomorrow ? dayBefore : tomorrow;
+  return due < card.due ? { ...card, due } : card;
 }
 
 /** A topic's colour from your latest answers, once you've answered at least 3 of its cards. */
@@ -94,9 +106,10 @@ export function cleanCards(value: unknown, existing: string[] = []): CardContent
   const seen = new Set(existing.map((q) => q.trim().toLowerCase()));
   const out: CardContent[] = [];
   for (const item of Array.isArray(value) ? value : []) {
-    const { question, answer } = (item ?? {}) as Record<string, unknown>;
+    const { question, answer, source } = (item ?? {}) as Record<string, unknown>;
     if (typeof question !== "string" || typeof answer !== "string") continue;
-    const card = { question: question.trim().slice(0, 500), answer: answer.trim().slice(0, 1000) };
+    const proof = typeof source === "string" ? source.trim().slice(0, 400) : "";
+    const card = { question: question.trim().slice(0, 500), answer: answer.trim().slice(0, 1000), ...(proof ? { source: proof } : {}) };
     const key = card.question.toLowerCase();
     if (!card.question || !card.answer || seen.has(key)) continue;
     seen.add(key);
@@ -109,11 +122,11 @@ export function cleanCards(value: unknown, existing: string[] = []): CardContent
 export const DAILY_CARD_CALLS = 20;
 
 /** Counts them on this device. False, and nothing counted, when `calls` more would pass the limit. */
-export function takeCardCalls(day: string, calls: number): boolean {
+export function takeCardCalls(day: string, calls: number, limit = DAILY_CARD_CALLS): boolean {
   try {
     const saved = JSON.parse(window.localStorage.getItem("cadence_card_calls") ?? "null") as { day: string; used: number } | null;
     const used = saved?.day === day ? saved.used : 0;
-    if (used + calls > DAILY_CARD_CALLS) return false;
+    if (used + calls > limit) return false;
     window.localStorage.setItem("cadence_card_calls", JSON.stringify({ day, used: used + calls }));
   } catch {
     // Storage is blocked: the limit of files per visit still applies.

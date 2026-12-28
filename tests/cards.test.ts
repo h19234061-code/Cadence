@@ -1,3 +1,4 @@
+import { hasSource } from "@/lib/makeCards";
 import { describe, expect, it } from "vitest";
 import { cleanCards, dueCards, reviewCard, type StudyCard } from "@/lib/cards";
 
@@ -37,5 +38,20 @@ describe("studying ahead", () => {
   it("keeps a missed card due tomorrow after a successful retry", () => {
     const missed = reviewCard(card, "MISSED", "2027-01-01");
     expect(reviewCard(missed, "GOT", "2027-01-01")).toMatchObject({ due: "2027-01-02", last: "MISSED" });
+  });
+});
+
+describe("checked cards", () => {
+  it("accepts only a source line that is in the file", () => {
+    const text = "Alkanes:\n• Ethane is C2H6, a saturated hydrocarbon.";
+    expect(hasSource("Ethane is C2H6, a saturated hydrocarbon", text)).toBe(true);
+    expect(hasSource("Ethane is C2H4, an unsaturated hydrocarbon", text)).toBe(false);
+    expect(hasSource(undefined, text)).toBe(false);
+    expect(hasSource("Ethane is C2H6", "Ethane is C₂H₆.")).toBe(true);
+  });
+
+  it("keeps the next review before the test", () => {
+    const card: StudyCard = { id: "1", course_id: "c", question: "q", answer: "a", interval_days: 14, due: "2027-01-10", last: "GOT" };
+    expect(reviewCard(card, "GOT", "2027-01-10", "2027-01-21").due).toBe("2027-01-20");
   });
 });

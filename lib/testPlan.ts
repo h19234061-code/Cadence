@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, getDocFromCache, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { settleWrite } from "@/lib/settleWrite";
 import { isStudyGuide } from "@/lib/classify";
@@ -54,8 +54,8 @@ function planDoc(uid: string, deadlineId: string) {
   return doc(db, "users", uid, "test_plans", deadlineId);
 }
 
-export async function fetchPlan(uid: string, deadlineId: string): Promise<TestPlan | null> {
-  const snap = await getDoc(planDoc(uid, deadlineId));
+export async function fetchPlan(uid: string, deadlineId: string, cached = false): Promise<TestPlan | null> {
+  const snap = await (cached ? getDocFromCache : getDoc)(planDoc(uid, deadlineId));
   if (!snap.exists()) return null;
   const data = snap.data() as Partial<TestPlan>;
   return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {} };

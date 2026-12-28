@@ -9,6 +9,8 @@ export interface MissingItem {
   id: string;
   name: string;
   why: string;
+  /** A photo or scanned PDF small enough for AI to read, if you say so. */
+  scan?: boolean;
 }
 
 export interface MissingRecord {
@@ -19,6 +21,8 @@ export interface MissingRecord {
   items: MissingItem[];
   /** Ids you added yourself or don't need. */
   hidden: string[];
+  /** Scans you said AI may read at the next Sync. */
+  approved: string[];
 }
 
 const EVENT = "cadence-missing-change";
@@ -36,7 +40,7 @@ function parse(text: string): MissingRecord | null {
   try {
     const data = JSON.parse(text) as Partial<MissingRecord>;
     if (!data.items || !data.at) return null;
-    return { at: data.at, incomplete: Boolean(data.incomplete), items: data.items, hidden: data.hidden ?? [] };
+    return { at: data.at, incomplete: Boolean(data.incomplete), items: data.items, hidden: data.hidden ?? [], approved: data.approved ?? [] };
   } catch {
     return null;
   }
@@ -59,12 +63,17 @@ export function saveMissing(uid: string, courseId: string, items: MissingItem[],
   const old = readMissing(uid, courseId);
   const ids = new Set(items.map((i) => i.id));
   const kept = incomplete ? (old?.items.filter((i) => !ids.has(i.id)) ?? []) : [];
-  write(uid, courseId, { at: new Date().toISOString(), incomplete, items: [...items, ...kept], hidden: old?.hidden ?? [] });
+  write(uid, courseId, { at: new Date().toISOString(), incomplete, items: [...items, ...kept], hidden: old?.hidden ?? [], approved: old?.approved ?? [] });
 }
 
 export function setHidden(uid: string, courseId: string, hidden: string[]) {
   const record = readMissing(uid, courseId);
   if (record) write(uid, courseId, { ...record, hidden });
+}
+
+export function approveScan(uid: string, courseId: string, id: string) {
+  const record = readMissing(uid, courseId);
+  if (record) write(uid, courseId, { ...record, approved: [...new Set([...record.approved, id])] });
 }
 
 function subscribe(onChange: () => void) {

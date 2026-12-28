@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, writeBatch, type Firestore } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, getDocsFromCache, writeBatch, type Firestore } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { friendlyError } from "@/lib/friendlyError";
 import { settleWrite } from "@/lib/settleWrite";
@@ -170,10 +170,11 @@ export function restoreFile(uid: string, file: VaultFile): Promise<Result<void>>
   });
 }
 
-export function fetchClassFiles(uid: string, classId: string): Promise<Result<VaultFile[]>> {
+export function fetchClassFiles(uid: string, classId: string, cached = false): Promise<Result<VaultFile[]>> {
   return attempt(async (f) => {
-    const topics = await getDocs(collection(f, "users", uid, "classes", classId, "topics"));
-    const snaps = await Promise.all(topics.docs.map((t) => getDocs(collection(t.ref, "files"))));
+    const read = cached ? getDocsFromCache : getDocs;
+    const topics = await read(collection(f, "users", uid, "classes", classId, "topics"));
+    const snaps = await Promise.all(topics.docs.map((t) => read(collection(t.ref, "files"))));
     return snaps.flatMap((s) => s.docs.map((d) => d.data() as VaultFile));
   });
 }

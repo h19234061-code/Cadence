@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classPost, matchStudyGuides } from "@/lib/studyGuideMatch";
-import { readMissing, saveMissing, setHidden } from "@/lib/missingFiles";
+import { approveScan, readMissing, saveMissing, setHidden } from "@/lib/missingFiles";
 
 const mocks = vi.hoisted(() => ({ note: vi.fn(), link: vi.fn(), save: vi.fn(), unrelated: vi.fn(), deleted: new Set<string>() }));
 
@@ -135,7 +135,7 @@ describe("study guide matching", () => {
     );
     await run();
     expect(readMissing("u", "p")?.items).toEqual([
-      { id: "lesson", name: "lesson", why: "old .doc format, save it as .docx or PDF" },
+      { id: "lesson", name: "lesson", why: "old .doc format, save it as .docx or PDF", scan: false },
     ]);
   });
 
@@ -165,6 +165,28 @@ describe("study guide matching", () => {
     saveMissing("u", "p", [], true);
     expect(readMissing("u", "p")).toMatchObject({ items: [{ id: "a" }], hidden: ["a"], incomplete: true });
     saveMissing("u", "p", [], false);
+    expect(readMissing("u", "p")?.items).toEqual([]);
+  });
+
+  it("reads a photo with AI only after you approve it, and only once", async () => {
+    const base = fetch;
+    let reads = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/cards") {
+        reads++;
+        return new Response(JSON.stringify({ text: "Ethane has two carbons" }));
+      }
+      if (url.includes("/lesson") && url.includes("fields=")) return new Response(JSON.stringify({ mimeType: "image/png" }));
+      return base(url, init);
+    });
+    window.localStorage.setItem("cadence_gemini_key", "k");
+    await run();
+    expect(reads).toBe(0);
+    expect(readMissing("u", "p")?.items).toMatchObject([{ id: "lesson", scan: true }]);
+    approveScan("u", "p", "lesson");
+    await run();
+    await run();
+    expect(reads).toBe(1);
     expect(readMissing("u", "p")?.items).toEqual([]);
   });
 });

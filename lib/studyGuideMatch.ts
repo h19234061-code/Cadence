@@ -4,7 +4,7 @@ import { setGuideExam, type CourseRecord, type DeadlineRecord } from "@/lib/fire
 import { readGeminiKey } from "@/lib/geminiKey";
 import { guideTopics, matchTopics } from "@/lib/guideTopics";
 import { onceAcrossTabs } from "@/lib/lock";
-import { saveMissing, type MissingItem } from "@/lib/missingFiles";
+import { readMissing, saveMissing, type MissingItem } from "@/lib/missingFiles";
 import { pptText } from "@/lib/pptText";
 import { setSyncProgress } from "@/lib/syncState";
 import {
@@ -16,6 +16,7 @@ import {
   saveFileMaterial,
   saveNoteMaterial,
   type MaterialRecord,
+  shrinkPhoto,
 } from "@/lib/materials";
 import { extractPages, MAX_OFFICE_BYTES } from "@/features/vault/extract";
 import { saveVaultItems } from "@/features/vault/repository";
@@ -132,7 +133,20 @@ async function readBytes(buffer: ArrayBuffer, name: string, mimeType: string): P
     buffer.byteLength <= MAX_INLINE_BYTES
       ? { mimeType, data: toBase64(new Uint8Array(buffer)) }
       : undefined;
-  if (mimeType.startsWith("image/")) return { text: "", inline: inline(), why: "photos aren't read yet" };
+  if (mimeType.startsWith("image/")) {
+    let small = inline();
+    if (!small) {
+      // Phone photos are often too big to send as they are.
+      try {
+        const photo = await shrinkPhoto(new File([buffer], name, { type: mimeType }));
+        const bytes = await photo.arrayBuffer();
+        if (bytes.byteLength <= MAX_INLINE_BYTES) small = { mimeType: photo.type, data: toBase64(new Uint8Array(bytes)) };
+      } catch {
+        // This browser can't resize it, so it stays unread.
+      }
+    }
+    return { text: "", inline: small, why: "it's a photo, so it has no text" };
+  }
   if (isOldPowerPoint(mimeType, name)) {
     try {
       const text = pptText(buffer);
@@ -292,7 +306,9 @@ interface Memory {
   topicsKey: string;
   verdicts: Record<string, Verdict>;
   /** Files with no text to get, so an unchanged one isn't downloaded again. */
-  unreadable?: Record<string, { stamp: string; why: string }>;
+  unreadable?: Record<string, { stamp: string; why: string; scan?: boolean }>;
+  /** Text AI read from scans, so each one is only sent once. */
+  scans?: Record<string, { stamp: string; text: string }>;
 }
 interface Unit {
   id: string;
@@ -339,6 +355,7 @@ function recordMissing(uid: string, courses: CourseRecord[], classFiles: ClassFi
         items.set(file.id, {
           id: file.id,
           name: file.title,
+          scan: memory.unreadable?.[file.id]?.scan,
           why: why ?? (hasGuide ? "not saved yet, tap Sync again" : "no study guide found for this class, so Sync didn't save it"),
         });
       }
@@ -372,6 +389,22 @@ function whyFailed(err: unknown): string {
   const status = err instanceof Error ? /^Drive (\d+)$/.exec(err.message)?.[1] : undefined;
   if (status === "403") return "Google Drive blocked it";
   return status ? `Google Drive error ${status}` : "it couldn't be read this time";
+}
+
+const SCAN_NOTE = "(Read from a scan by AI. Check it against the original.)";
+
+/** Sends one scan you approved to Gemini and returns its text. */
+async function readScan(key: string, inline: { mimeType: string; data: string }): Promise<string> {
+  const res = await fetch("/api/cards", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-gemini-key": key },
+    body: JSON.stringify({ action: "read", ...inline }),
+    signal: AbortSignal.timeout(65_000),
+  });
+  if (res.status === 429) throw new Busy();
+  const data = (await res.json().catch(() => ({}))) as { text?: string };
+  if (!res.ok || !data.text?.trim()) throw new AiFailed("No text came back.");
+  return `${SCAN_NOTE}\n${data.text.trim()}`;
 }
 
 async function askGemini<T>(key: string, body: object): Promise<T> {
@@ -487,7 +520,7 @@ async function checkClassFiles(params: {
               const content = await readDriveFile(file, token);
               parts.push(content.text);
               if (!content.text.trim() && !content.inline && content.why) {
-                memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why: content.why } };
+                memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why: content.why, scan: false } };
               }
               if (content.inline ? inline !== undefined : !content.text.trim()) partial = true;
               inline = inline ?? content.inline;
@@ -587,6 +620,8 @@ async function checkClassFiles(params: {
         remember();
       };
 
+      const approved = new Set(readMissing(uid, course.id)?.approved ?? []);
+      let scansBusy = false;
       for (const [index, file] of files.entries()) {
         setSyncProgress(`${course.name}: file ${index + 1} of ${files.length} (${file.title})`);
         let content: Content & { stamp: string };
@@ -594,7 +629,12 @@ async function checkClassFiles(params: {
           content = await readDriveFile(
             file,
             token,
-            (s) => memory.verdicts[file.id]?.stamp === s || memory.unreadable?.[file.id]?.stamp === s
+            (s) => {
+              if (memory.verdicts[file.id]?.stamp === s || memory.scans?.[file.id]?.stamp === s) return true;
+              const old = memory.unreadable?.[file.id];
+              // Entries from before scans were noticed are read once more.
+              return old?.stamp === s && old.scan !== undefined && !(old.scan && approved.has(file.id));
+            }
           );
         } catch (err) {
           // An expired sign-in would fail every remaining file, so stop and say so.
@@ -609,18 +649,30 @@ async function checkClassFiles(params: {
         }
         if (memory.verdicts[file.id]?.stamp === content.stamp) continue;
         const known = memory.unreadable?.[file.id];
-        if (known?.stamp === content.stamp) {
+        const scanned = memory.scans?.[file.id]?.stamp === content.stamp ? memory.scans[file.id].text : "";
+        if (!scanned && known?.stamp === content.stamp && known.scan !== undefined && !(known.scan && approved.has(file.id))) {
           skip(file.title, known.why, file.id);
           continue;
         }
         delete memory.verdicts[file.id];
-        const text = content.text.trim();
+        let text = scanned || content.text.trim();
+        if (!text && content.inline && approved.has(file.id) && key && !scansBusy) {
+          try {
+            setSyncProgress(`${course.name}: AI is reading ${file.title}`);
+            text = (await readScan(key, content.inline)).slice(0, 12_000);
+            memory.scans = { ...memory.scans, [file.id]: { stamp: content.stamp, text } };
+            delete memory.unreadable?.[file.id];
+            remember();
+          } catch (err) {
+            scansBusy = err instanceof Busy;
+          }
+        }
         if (!text) {
           const why = content.why ?? "no text found";
           skip(file.title, why, file.id);
           // A timeout may work next time.
           if (!/timed out/i.test(why)) {
-            memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why } };
+            memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why, scan: Boolean(content.inline) } };
           }
           continue;
         }

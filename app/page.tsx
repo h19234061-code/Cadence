@@ -557,7 +557,7 @@ export default function DailyDashboardPage() {
           <TimeLimit />
 
           {!isEmptyWorkspace && (
-            <StudyToday uid={user.uid} today={today} deadlines={activeDeadlines} lastSynced={lastSynced} />
+            <StudyToday uid={user.uid} today={today} deadlines={activeDeadlines} lastSynced={lastSynced} courses={activeCourses} />
           )}
 
           <FirstRunChecklist

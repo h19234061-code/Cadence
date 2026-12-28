@@ -1,16 +1,19 @@
 /** Plans one guided session a day for a test. No AI. */
 import { diffDays } from "@/lib/scheduler";
 import type { TopicMark } from "@/lib/cards";
+import { EXAM_DRILL, GUIDES, type Kind } from "@/lib/subjects";
 
 /** The last days before a test are for weak topics and timed mixed practice. */
 export const FINAL_DAYS = 3;
 export const SESSION_MINUTES = 40;
 
-export type Step = "lesson" | "recall" | "cards" | "practice" | "mixed" | "rate";
+export type Step = "lesson" | "recall" | "cards" | "practice" | "mixed" | "review" | "rate";
 
 export interface Session {
   topicId: string;
   final: boolean;
+  /** Older saved sessions have none. */
+  kind?: Kind;
   steps: Array<{ step: Step; minutes: number }>;
 }
 
@@ -41,7 +44,8 @@ export function nextSession(
   done: Record<string, string>,
   today: string,
   testDay: string,
-  limitMinutes = 0
+  limitMinutes = 0,
+  kind: Kind = "general"
 ): Session | null {
   if (topics.length === 0) return null;
   const final = diffDays(today, testDay) <= FINAL_DAYS;
@@ -53,12 +57,21 @@ export function nextSession(
       : Number(Boolean(last(a))) - Number(Boolean(last(b))) || weakness(a) - weakness(b) || last(a).localeCompare(last(b))
   );
   const shape: Array<[Step, number]> = final
-    ? [["recall", 10], ["mixed", 25], ["rate", 5]]
-    : [["lesson", 8], ["recall", 10], ["cards", 10], ["practice", 8], ["rate", 4]];
+    ? EXAM_DRILL[kind]
+      ? [["mixed", 10], ["practice", 25], ["rate", 5]]
+      : [["recall", 10], ["mixed", 25], ["rate", 5]]
+    : [...GUIDES[kind].steps];
+  // Earlier topics come back every day, or they fade until their turn returns.
+  if (!final && topics.some((t) => t.id !== topic.id && last(t))) {
+    const longest = shape.reduce((best, s, i) => (s[1] > shape[best][1] ? i : best), 0);
+    shape[longest] = [shape[longest][0], shape[longest][1] - 6];
+    shape.unshift(["review", 6]);
+  }
   const scale = limitMinutes > 0 ? Math.min(1, limitMinutes / SESSION_MINUTES) : 1;
   return {
     topicId: topic.id,
     final,
+    kind,
     steps: shape.map(([step, minutes]) => ({ step, minutes: Math.max(1, Math.round(minutes * scale)) })),
   };
 }

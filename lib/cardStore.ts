@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDocs, query, setDoc, where, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, getDocsFromCache, query, setDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { settleWrite } from "@/lib/settleWrite";
 import type { CardContent, StudyCard } from "@/lib/cards";
@@ -8,8 +8,9 @@ function cards(uid: string) {
   return collection(db, "users", uid, "study_cards");
 }
 
-export async function fetchCards(uid: string, courseId: string): Promise<StudyCard[]> {
-  const snap = await getDocs(query(cards(uid), where("course_id", "==", courseId)));
+/** `cached` reads this device's saved copy, without waiting for the network. */
+export async function fetchCards(uid: string, courseId: string, cached = false): Promise<StudyCard[]> {
+  const snap = await (cached ? getDocsFromCache : getDocs)(query(cards(uid), where("course_id", "==", courseId)));
   return snap.docs.map((d) => ({ ...(d.data() as Omit<StudyCard, "id">), id: d.id }));
 }
 

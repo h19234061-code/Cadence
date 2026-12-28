@@ -4,6 +4,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromCache,
   query,
   updateDoc,
   where,
@@ -133,10 +134,10 @@ export async function shrinkPhoto(file: File): Promise<File> {
 // ------------------------------------------------------------------- reading
 
 /** Metadata for saved materials (not the files themselves). Pass a class to narrow it. */
-export async function fetchMaterials(uid: string, courseId?: string): Promise<MaterialRecord[]> {
+export async function fetchMaterials(uid: string, courseId?: string, cached = false): Promise<MaterialRecord[]> {
   const firestore = requireDb();
   const base = collection(firestore, "users", uid, "materials");
-  const snap = await getDocs(courseId ? query(base, where("course_id", "==", courseId)) : base);
+  const snap = await (cached ? getDocsFromCache : getDocs)(courseId ? query(base, where("course_id", "==", courseId)) : base);
   return snap.docs
     .map((d) => toRecord(d.id, d.data() as Partial<MaterialRecord>))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));

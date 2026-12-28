@@ -6,6 +6,7 @@ import { deleteCard, saveCard } from "@/lib/cardStore";
 import { dueCards, reviewCard, type CardGrade, type StudyCard, type TopicMark } from "@/lib/cards";
 import { paginate } from "@/lib/excerpt";
 import { readGeminiKey } from "@/lib/geminiKey";
+import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
 import { isWorksheet, type Session as Planned, type Step } from "@/lib/session";
 
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-sm text-zinc-100";
@@ -17,6 +18,7 @@ const TITLES: Record<Step, string> = {
   cards: "Cards",
   practice: "Practice",
   mixed: "Timed mixed practice",
+  review: "Warm up: earlier topics",
   rate: "How well do you know it now?",
 };
 
@@ -41,12 +43,15 @@ interface Props {
   storageKey: string;
   uid: string;
   today: string;
+  testDay?: string;
   session: Planned;
   topic: string;
   files: VaultFile[];
   /** Cards of this topic, and of the whole test. */
   topicCards: StudyCard[];
   testCards: StudyCard[];
+  /** Cards of topics you studied before this one. */
+  reviewCards?: StudyCard[];
   onChanged: (changed: StudyCard[]) => void;
   onDeleted: (id: string) => void;
   onRate: (mark: TopicMark) => void;
@@ -63,7 +68,7 @@ function Countdown({ minutes }: { minutes: number }) {
   return <span className="tabular-nums">{left === 0 ? "Time’s up" : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}</span>;
 }
 
-export default function Session({ storageKey, uid, today, session, topic, files, topicCards, testCards, onChanged, onDeleted, onRate, onClose }: Props) {
+export default function Session({ storageKey, uid, today, testDay, session, topic, files, topicCards, testCards, reviewCards = [], onChanged, onDeleted, onRate, onClose }: Props) {
   const [start] = useState(() => readSession(storageKey, today));
   const [at, setAt] = useState(start?.at ?? 0);
   const [written, setWritten] = useState(start?.written ?? "");
@@ -94,6 +99,9 @@ export default function Session({ storageKey, uid, today, session, topic, files,
   const [message, setMessage] = useState("");
   const { step, minutes } = session.steps[at];
 
+  const how = GUIDES[session.kind ?? "general"].how;
+  const drill = session.final && step === "practice" ? EXAM_DRILL[session.kind ?? "general"] : undefined;
+  const hint = drill ?? (step === "mixed" || step === "review" || step === "rate" ? undefined : how[step]);
   const sheets = files.filter(isWorksheet);
   const reading = files
     .filter((f) => !isWorksheet(f))
@@ -111,7 +119,8 @@ export default function Session({ storageKey, uid, today, session, topic, files,
     }
   };
   // Practice asks the worksheet cards one at a time. The rest are for the Cards step.
-  const fromSheets = topicCards.filter((c) => sheets.some((f) => f.id === c.source_id));
+  // Exam practice draws on every topic's worksheets.
+  const fromSheets = (drill ? testCards : topicCards).filter((c) => sheets.some((f) => f.id === c.source_id));
   const fromNotes = topicCards.filter((c) => !fromSheets.includes(c));
 
   /** Due cards first, then the rest, weak ones leading. */
@@ -121,9 +130,9 @@ export default function Session({ storageKey, uid, today, session, topic, files,
     return [...due, ...rest].slice(0, count);
   };
   const practiceCards = step === "practice" && fromSheets.length > 0;
-  const cardStep = step === "cards" || step === "mixed" || practiceCards;
-  const pool = step === "mixed" ? testCards : practiceCards ? fromSheets : fromNotes.length > 0 ? fromNotes : topicCards;
-  const list = cardStep ? (queue ?? pick(pool, step === "mixed" ? 30 : 10)) : [];
+  const cardStep = step === "cards" || step === "mixed" || step === "review" || practiceCards;
+  const pool = step === "mixed" ? testCards : step === "review" ? reviewCards : practiceCards ? fromSheets : fromNotes.length > 0 ? fromNotes : topicCards;
+  const list = cardStep ? (queue ?? pick(pool, step === "mixed" ? 30 : step === "review" ? 8 : 10)) : [];
   const card = list[0];
   // Mixed practice can ask a card from another topic, whose files aren't loaded here.
   const source = files.find((f) => f.id === card?.source_id);
@@ -138,7 +147,7 @@ export default function Session({ storageKey, uid, today, session, topic, files,
 
   // The next card shows at once. Waiting for the server would stall every card on bad Wi-Fi.
   const grade = (value: CardGrade) => {
-    const reviewed = reviewCard(card, value, today);
+    const reviewed = reviewCard(card, value, today, testDay);
     setMessage("");
     setVerdict(null);
     onChanged([reviewed]);
@@ -190,9 +199,10 @@ export default function Session({ storageKey, uid, today, session, topic, files,
     <div className="space-y-3 rounded-xl border border-[#27272A] bg-[#111114] p-4">
       <p className="flex justify-between text-xs text-zinc-400">
         <span>Step {at + 1} of {session.steps.length} · {topic}</span>
-        {step === "mixed" ? <Countdown key={at} minutes={minutes} /> : <span>about {minutes} min</span>}
+        {step === "mixed" || drill ? <Countdown key={at} minutes={minutes} /> : <span>about {minutes} min</span>}
       </p>
       <h2 className="text-base text-white">{TITLES[step]}</h2>
+      {hint && <p className="text-sm text-zinc-300">{hint}</p>}
       {message && <p role="status" className="text-xs text-amber-200">{message}</p>}
 
       {step === "lesson" && (
@@ -257,6 +267,9 @@ export default function Session({ storageKey, uid, today, session, topic, files,
             {shown ? (
               <>
                 <p className={NOTES}>{card.answer}</p>
+                <p className="text-xs text-zinc-400">
+                  {card.source ? `In your file: “${card.source}”` : "Not checked against your file."}
+                </p>
                 <div className="flex gap-2">
                   <button className={BUTTON} onClick={() => grade("GOT")}>Got it</button>
                   <button className={BUTTON} onClick={() => grade("PARTLY")}>Partly</button>
@@ -275,7 +288,15 @@ export default function Session({ storageKey, uid, today, session, topic, files,
 
       {step === "practice" &&
         (sheets.length === 0 ? (
-          <p className="text-sm text-zinc-300">No worksheet found. Explain this topic out loud with one example, then check your notes.</p>
+          <>
+            <p className="text-sm text-zinc-300">No worksheet for this topic. {hint ? "Use your notes’ examples." : "Explain it out loud with one example."}</p>
+            <textarea className={INPUT} rows={5} value={written} onChange={(e) => setWritten(e.target.value)} placeholder="Your work" />
+            {compare ? (
+              <div className={NOTES}>{notes}</div>
+            ) : (
+              <button className={BUTTON} disabled={!written.trim()} onClick={() => setCompare(true)}>Check against my notes</button>
+            )}
+          </>
         ) : practiceCards && card ? null : practiceCards || compare ? (
           sheets.map((f) => (
             <details key={f.id}>

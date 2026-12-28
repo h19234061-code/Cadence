@@ -10,11 +10,14 @@ import { fetchCards } from "@/lib/cardStore";
 import type { DeadlineRecord } from "@/lib/firestore";
 import { fetchMaterials } from "@/lib/materials";
 import { nextSession, type Step } from "@/lib/session";
+import { useKind } from "@/lib/studyStyle";
+import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
 import { fetchPlan, sortFiles, topicsForTest, upcomingTests, type TestPlan } from "@/lib/testPlan";
 
 const HOW: Record<Step, [string, string]> = {
   lesson: ["Read your notes", "Read one part at a time."],
   recall: ["Write what you remember", "With the notes hidden, then compare."],
+  review: ["Warm up on earlier topics", "A few cards from topics you’ve done."],
   cards: ["Answer cards", "Type each answer before you look."],
   practice: ["Practise", "Solve worksheet questions without the answers."],
   mixed: ["Timed mixed practice", "Questions from every topic, against the clock."],
@@ -34,33 +37,45 @@ interface Props {
   deadlines: DeadlineRecord[];
   /** Changes after a Sync, so new topics and files show up. */
   lastSynced: string | null;
+  courses?: Array<{ id: string; name: string }>;
 }
 
 /** The one session to do today, the same one the test screen starts. No AI. */
-export function StudyToday({ uid, today, deadlines, lastSynced }: Props) {
+export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: Props) {
   const test = today ? upcomingTests(deadlines, today)[0] : undefined;
   const testId = test?.id;
   const courseId = test?.course_id;
   const key = `${uid}|${testId}`;
   const limit = useDailyMinutes();
+  const kind = useKind(uid, courseId ?? "", courses.find((c) => c.id === courseId)?.name ?? "");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState("");
 
   useEffect(() => {
     if (!testId || !courseId) return;
     let alive = true;
-    Promise.all([fetchPlan(uid, testId), fetchMaterials(uid, courseId), fetchClassFiles(uid, courseId), fetchCards(uid, courseId)])
-      .then(([saved, materials, result, cards]) => {
-        if (!result.ok) throw new Error(result.error.message);
-        if (!alive) return;
-        const plan = saved ?? { topics: topicsForTest(materials, testId), placed: {}, carded: {} };
-        const files = result.value.filter((f) => !f.removed && !/study.?guide/i.test(f.title));
-        setFailed("");
-        setLoaded({ key: `${uid}|${testId}`, plan, files, cards });
-      })
-      .catch(() => {
-        if (alive) setFailed(`${uid}|${testId}`);
-      });
+    let fresh = false;
+    const load = async (cached: boolean) => {
+      const [saved, materials, result, cards] = await Promise.all([
+        fetchPlan(uid, testId, cached),
+        fetchMaterials(uid, courseId, cached),
+        fetchClassFiles(uid, courseId, cached),
+        fetchCards(uid, courseId, cached),
+      ]);
+      if (!result.ok) throw new Error(result.error.message);
+      // An empty saved copy would only show "no topics", and an older one mustn't replace the server's.
+      if (!alive || (cached && (fresh || !saved || result.value.length === 0))) return;
+      fresh = fresh || !cached;
+      const plan = saved ?? { topics: topicsForTest(materials, testId), placed: {}, carded: {} };
+      const files = result.value.filter((f) => !f.removed && !/study.?guide/i.test(f.title));
+      setFailed("");
+      setLoaded({ key: `${uid}|${testId}`, plan, files, cards });
+    };
+    // This device's copy shows at once; the server's replaces it when it arrives.
+    void load(true).catch(() => {});
+    load(false).catch(() => {
+      if (alive) setFailed(`${uid}|${testId}`);
+    });
     return () => {
       alive = false;
     };
@@ -92,7 +107,8 @@ export function StudyToday({ uid, today, deadlines, lastSynced }: Props) {
         done,
         today,
         test.due_date,
-        limit
+        limit,
+        kind
       );
     const studied = !resume && Object.values(done).includes(today);
     const noCards = !session?.final && !cards.some((c) => c.source_id && where.get(c.source_id) === session?.topicId);
@@ -112,7 +128,7 @@ export function StudyToday({ uid, today, deadlines, lastSynced }: Props) {
           {session.steps.map((s) => (
             <li key={s.step}>
               {HOW[s.step][0]} ({s.minutes} min)
-              <span className="block text-xs text-zinc-400">{HOW[s.step][1]}</span>
+              <span className="block text-xs text-zinc-400">{(session.final && s.step === "practice" && EXAM_DRILL[session.kind ?? "general"]) || (s.step !== "review" && s.step !== "mixed" && s.step !== "rate" && GUIDES[session.kind ?? "general"].how[s.step]) || HOW[s.step][1]}</span>
             </li>
           ))}
         </ol>
