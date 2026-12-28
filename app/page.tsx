@@ -28,6 +28,7 @@ import { DeadlinesPostponeSection } from "@/components/dashboard/DeadlinesPostpo
 import { RecentSessions } from "@/components/dashboard/RecentSessions";
 import { FirstRunChecklist } from "@/components/dashboard/FirstRunChecklist";
 import { TimeLimit } from "@/components/dashboard/TimeLimit";
+import { StudyToday } from "@/components/dashboard/StudyToday";
 import {
   createDeadlineWithSchedule,
   deleteDeadlineAndTasks,
@@ -436,11 +437,6 @@ export default function DailyDashboardPage() {
         </div>
 
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
-          {!isEmptyWorkspace && (
-            <Link href="/study?start=1" className="rounded-lg bg-white px-4 py-2 text-center text-sm font-medium text-black">
-              Start studying now
-            </Link>
-          )}
           {isEmptyWorkspace ? (
             <button
               type="button"
@@ -559,6 +555,10 @@ export default function DailyDashboardPage() {
       ) : (
         <>
           <TimeLimit />
+
+          {!isEmptyWorkspace && (
+            <StudyToday uid={user.uid} today={today} deadlines={activeDeadlines} lastSynced={lastSynced} />
+          )}
 
           <FirstRunChecklist
             uid={user.uid}

@@ -4,6 +4,7 @@ import { setGuideExam, type CourseRecord, type DeadlineRecord } from "@/lib/fire
 import { readGeminiKey } from "@/lib/geminiKey";
 import { guideTopics, matchTopics } from "@/lib/guideTopics";
 import { onceAcrossTabs } from "@/lib/lock";
+import { saveMissing, type MissingItem } from "@/lib/missingFiles";
 import { pptText } from "@/lib/pptText";
 import { setSyncProgress } from "@/lib/syncState";
 import {
@@ -45,6 +46,8 @@ export interface ClassPost {
 export interface ClassFiles {
   courseName: string;
   posts: ClassPost[];
+  /** Some of its Classroom posts didn't load. */
+  incomplete?: boolean;
 }
 
 interface Post {
@@ -309,6 +312,51 @@ function readMemory(key: string): Memory {
   return { guides: {}, topicsKey: "", verdicts: {} };
 }
 
+const courseFor = (courses: CourseRecord[], courseName: string) =>
+  courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
+
+/**
+ * Writes down, per class, everything Classroom shows that isn't saved. It starts from the
+ * full file list, so a file Sync never reached is listed too.
+ */
+function recordMissing(uid: string, courses: CourseRecord[], classFiles: ClassFiles[], reasons: Map<string, string>) {
+  const byCourse = new Map<string, ClassFiles[]>();
+  for (const files of classFiles) {
+    const id = courseFor(courses, files.courseName)?.id;
+    if (id) byCourse.set(id, [...(byCourse.get(id) ?? []), files]);
+  }
+  for (const [courseId, classes] of byCourse) {
+    const memory = readMemory(`cadence_match_${uid}_${courseId}`);
+    const posts = classes.flatMap((c) => c.posts);
+    const hasGuide = posts.some((p) => isStudyGuide(p.title)) || Object.keys({ ...memory.guides, ...memory.verdicts }).length > 0;
+    const items = new Map<string, MissingItem>();
+    for (const post of posts) {
+      const guide = isStudyGuide(post.title);
+      for (const file of post.files) {
+        const why = reasons.get(file.id) ?? memory.unreadable?.[file.id]?.why;
+        // A guide's own files are kept with its test, so only list the ones that failed.
+        if (!why && (guide || memory.verdicts[file.id])) continue;
+        items.set(file.id, {
+          id: file.id,
+          name: file.title,
+          why: why ?? (hasGuide ? "not saved yet, tap Sync again" : "no study guide found for this class, so Sync didn't save it"),
+        });
+      }
+      const failedGuide = reasons.get(post.postId);
+      if (failedGuide) items.set(post.postId, { id: post.postId, name: post.title, why: failedGuide });
+      if (post.hasOther) {
+        const id = `link:${post.postId}`;
+        items.set(id, {
+          id,
+          name: post.title || post.text.slice(0, 60) || "Class post",
+          why: "has a link, video or form that Sync doesn't open",
+        });
+      }
+    }
+    saveMissing(uid, courseId, [...items.values()], classes.some((c) => c.incomplete));
+  }
+}
+
 class Busy extends Error {}
 /** Gemini didn't answer. The message is written for the student. */
 class AiFailed extends Error {}
@@ -373,6 +421,10 @@ async function checkClassFiles(params: {
   classFiles: ClassFiles[];
 }): Promise<string> {
   const { uid, token, today, courses, deadlines, classFiles } = params;
+  /** File or post id to why it couldn't be read this time. */
+  const reasons = new Map<string, string>();
+  // Written first too, so closing the page mid-Sync still leaves an honest list.
+  recordMissing(uid, courses, classFiles, reasons);
   if (!classFiles.some((c) => c.posts.length > 0)) return " Classroom returned no class posts to check.";
   const key = readGeminiKey();
 
@@ -388,9 +440,12 @@ async function checkClassFiles(params: {
   const noGuide: string[] = [];
 
   for (const { courseName, posts } of classFiles) {
-    const skip = (name: string, why: string) => skipped.push({ course: courseName, name, why });
+    const skip = (name: string, why: string, id?: string) => {
+      skipped.push({ course: courseName, name, why });
+      if (id) reasons.set(id, why);
+    };
     try {
-      const course = courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
+      const course = courseFor(courses, courseName);
       if (!course) {
         if (posts.some((p) => isStudyGuide(p.title))) notes.push(` ${courseName}: no matching class in Cadence.`);
         continue;
@@ -431,6 +486,9 @@ async function checkClassFiles(params: {
             for (const file of p.files) {
               const content = await readDriveFile(file, token);
               parts.push(content.text);
+              if (!content.text.trim() && !content.inline && content.why) {
+                memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why: content.why } };
+              }
               if (content.inline ? inline !== undefined : !content.text.trim()) partial = true;
               inline = inline ?? content.inline;
             }
@@ -481,7 +539,8 @@ async function checkClassFiles(params: {
           guides.push({ topics: memory.guides[id] ?? [], deadlineIds: source.deadlineIds });
         } catch (err) {
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
-          skip(source.title || "Your uploaded study guide", whyFailed(err));
+          // Only a posted guide is listed; one you uploaded is already in your files.
+          skip(source.title || "Your uploaded study guide", whyFailed(err), source.title ? source.id : undefined);
           guides.push({ topics: [], deadlineIds: source.deadlineIds });
         }
       }
@@ -545,20 +604,20 @@ async function checkClassFiles(params: {
           }
           if (err instanceof Error && err.message === "Drive 403") blocked = true;
           delete memory.verdicts[file.id];
-          skip(file.title, whyFailed(err));
+          skip(file.title, whyFailed(err), file.id);
           continue;
         }
         if (memory.verdicts[file.id]?.stamp === content.stamp) continue;
         const known = memory.unreadable?.[file.id];
         if (known?.stamp === content.stamp) {
-          skip(file.title, known.why);
+          skip(file.title, known.why, file.id);
           continue;
         }
         delete memory.verdicts[file.id];
         const text = content.text.trim();
         if (!text) {
           const why = content.why ?? "no text found";
-          skip(file.title, why);
+          skip(file.title, why, file.id);
           // A timeout may work next time.
           if (!/timed out/i.test(why)) {
             memory.unreadable = { ...memory.unreadable, [file.id]: { stamp: content.stamp, why } };
@@ -588,6 +647,7 @@ async function checkClassFiles(params: {
     }
   }
   setSyncProgress("");
+  recordMissing(uid, courses, classFiles, reasons);
 
   const groups = new Map<string, string[]>();
   for (const { course, name, why } of skipped) {

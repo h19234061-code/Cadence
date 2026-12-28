@@ -22,6 +22,11 @@ function subscribe(onChange: () => void) {
   };
 }
 
+/** The saved limit, or 0 when there isn't one. Updates as you type. */
+export function useDailyMinutes(): number {
+  return Number(useSyncExternalStore(subscribe, read, () => "")) || 0;
+}
+
 /** How long your study session can be today. */
 export function TimeLimit() {
   const saved = useSyncExternalStore(subscribe, read, () => "");

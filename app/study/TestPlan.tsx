@@ -8,6 +8,7 @@ import { suggestMaterialRole } from "@/features/vault/roles";
 import { fetchMaterials } from "@/lib/materials";
 import { addCards, deleteCard, saveCard } from "@/lib/cardStore";
 import { applyMark, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
+import MissingFiles from "@/app/study/MissingFiles";
 import Session, { readSession } from "@/app/study/Session";
 import { isWorksheet, nextSession, type Session as Planned } from "@/lib/session";
 import { cardStart, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
@@ -55,6 +56,7 @@ interface Props {
 export default function TestPlan({ uid, testId, testDay, courseId, today, geminiKey, cards, onAdded, onChanged, onDeleted }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [files, setFiles] = useState<VaultFile[]>([]);
+  const [savedSources, setSavedSources] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState("Loading your topics…");
   const [run, setRun] = useState(0);
   const [newTopic, setNewTopic] = useState("");
@@ -166,6 +168,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     if (!result.ok) throw new Error(result.error.message);
     const list = result.value.filter((f) => !f.removed && !/study.?guide/i.test(f.title));
     setFiles(list);
+    setSavedSources(new Set(result.value.flatMap((f) => (f.externalSourceId ? [f.externalSourceId] : []))));
     return list;
   };
 
@@ -314,6 +317,12 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
 
   return (
     <div className="space-y-3">
+      <MissingFiles
+        uid={uid}
+        courseId={courseId}
+        savedSources={savedSources}
+        onAdded={() => setRun((n) => n + 1)}
+      />
       {unsorted.length > 0 && plan.topics.length > 0 && (
         <div className={BOX}>
           <p className="text-sm text-amber-200">{unsorted.length} files are in no topic, so you won’t be asked about them.</p>

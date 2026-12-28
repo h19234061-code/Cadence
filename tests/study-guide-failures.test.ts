@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classPost, matchStudyGuides } from "@/lib/studyGuideMatch";
+import { readMissing, saveMissing, setHidden } from "@/lib/missingFiles";
 
 const mocks = vi.hoisted(() => ({ note: vi.fn(), link: vi.fn(), save: vi.fn(), unrelated: vi.fn(), deleted: new Set<string>() }));
 
@@ -123,5 +124,47 @@ describe("study guide matching", () => {
     mocks.note.mockClear();
     await run();
     expect(savedNames()).not.toContain("Auto: Study guide - Study guide");
+  });
+
+  it("lists files it couldn't save, with the reason", async () => {
+    const base = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.includes("/lesson") && url.includes("fields=")
+        ? new Response(JSON.stringify({ mimeType: "application/msword" }))
+        : base(url, init)
+    );
+    await run();
+    expect(readMissing("u", "p")?.items).toEqual([
+      { id: "lesson", name: "lesson", why: "old .doc format, save it as .docx or PDF" },
+    ]);
+  });
+
+  it("lists files when saving fails", async () => {
+    mocks.save.mockImplementation(async (_uid: string, drafts: Array<{ externalSourceId: string }>) =>
+      drafts[0].externalSourceId.startsWith("classroom-file:")
+        ? { ok: false, error: { message: "offline" } }
+        : { ok: true, value: {} }
+    );
+    await run();
+    expect(readMissing("u", "p")?.items.map((i) => i.id)).toEqual(["lesson"]);
+  });
+
+  it("lists every file of a class without a study guide, and its links", async () => {
+    await matchStudyGuides({
+      uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines: [],
+      classFiles: [{ courseName: "Physics", posts: [
+        classPost("gcm_n", null, "Lesson", "", [...file("lesson"), {}]),
+      ] }],
+    });
+    expect(readMissing("u", "p")?.items.map((i) => i.id)).toEqual(["lesson", "link:gcm_n"]);
+  });
+
+  it("keeps older entries after a partial load, and what you hid", () => {
+    saveMissing("u", "p", [{ id: "a", name: "a", why: "x" }], false);
+    setHidden("u", "p", ["a"]);
+    saveMissing("u", "p", [], true);
+    expect(readMissing("u", "p")).toMatchObject({ items: [{ id: "a" }], hidden: ["a"], incomplete: true });
+    saveMissing("u", "p", [], false);
+    expect(readMissing("u", "p")?.items).toEqual([]);
   });
 });

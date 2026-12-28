@@ -751,6 +751,7 @@ export async function syncGoogleCalendarAndClassroom(
       deadlines: state.deadlines,
       classFiles: loaded.map(({ gcId, gcName, posts, materials, work }) => ({
         courseName: gcName,
+        incomplete: !materials.ok || !work.ok || posts.status === "error" || posts.status === "scope_missing",
         posts: [
           ...materials.items.map((m) => classPost(`gcm_${m.id}`, `classroom-material:${gcId}:${m.id}`, m.title, m.description, m.materials)),
           ...(posts.all ?? []).map((a) => classPost(`gca_${a.id}`, `classroom-announcement:${gcId}:${a.id}`, a.title, a.text, a.materials)),
