@@ -71,7 +71,8 @@ export default function Session({ storageKey, uid, today, session, topic, files,
   const [sure, setSure] = useState("");
   /** What the AI said about one card's answer. */
   const [verdict, setVerdict] = useState<{ id: string; text: string } | null>(null);
-  const readKey = `cadence_read_${uid}_${session.topicId}`;
+  // The session key includes the test: topic ids like "t0" repeat between tests.
+  const readKey = `cadence_read_${storageKey}_${session.topicId}`;
   const [page, setPage] = useState(() => {
     try {
       return Number(window.localStorage.getItem(readKey)) || 0;

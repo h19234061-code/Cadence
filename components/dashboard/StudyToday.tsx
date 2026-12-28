@@ -95,6 +95,7 @@ export function StudyToday({ uid, today, deadlines, lastSynced }: Props) {
         limit
       );
     const studied = !resume && Object.values(done).includes(today);
+    const noCards = !session?.final && !cards.some((c) => c.source_id && where.get(c.source_id) === session?.topicId);
     body = !session ? (
       <>
         <p className="text-sm text-zinc-400">This test has no topics yet.</p>
@@ -115,6 +116,7 @@ export function StudyToday({ uid, today, deadlines, lastSynced }: Props) {
             </li>
           ))}
         </ol>
+        {noCards && <p className="text-xs text-amber-200">This topic has no cards yet. Opening the test starts making them.</p>}
         <Link href="/study?start=1" className="block rounded-lg bg-white px-4 py-2 text-center text-sm font-medium text-black">
           {resume ? "Continue session" : studied ? "Do another session" : "Start session"}
         </Link>

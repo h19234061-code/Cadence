@@ -59,6 +59,7 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
   const [savedSources, setSavedSources] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState("Loading your topics…");
   const [run, setRun] = useState(0);
+  const [guide, setGuide] = useState<Plan["topics"]>([]);
   const [newTopic, setNewTopic] = useState("");
   const [removing, setRemoving] = useState("");
   const [sorting, setSorting] = useState(false);
@@ -178,7 +179,9 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     const work = async () => {
       const [saved, materials, list] = await Promise.all([fetchPlan(uid, testId), fetchMaterials(uid, courseId), loadFiles()]);
       if (!alive) return;
-      planRef.current = saved ?? { topics: topicsForTest(materials, testId), placed: {}, carded: {} };
+      const fromGuide = topicsForTest(materials, testId);
+      setGuide(fromGuide);
+      planRef.current = saved ?? { topics: fromGuide, placed: {}, carded: {} };
       setPlan(planRef.current);
       if (new URLSearchParams(window.location.search).has("start")) {
         window.history.replaceState(null, "", window.location.pathname);
@@ -288,6 +291,16 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
     }
   };
 
+  // The saved list is yours, so a guide the teacher updated only offers its new topics.
+  const have = new Set(plan.topics.map((t) => t.name.toLowerCase()));
+  const newTopics = guide.filter((t) => !have.has(t.name.toLowerCase()));
+  // Cards are never replaced by themselves, so say when a file moved on without them.
+  const isStale = (f: VaultFile) => {
+    const from = plan.carded[f.id];
+    return Boolean(from) && !from.startsWith(f.contentHash) && cards.some((c) => c.source_id === f.id);
+  };
+  const stale = files.filter(isStale);
+
   if (active) {
     return (
       <Session
@@ -298,7 +311,8 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
         topic={nameOf(active.topicId)}
         files={files.filter((f) => where.get(f.id) === active.topicId).map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }))}
         topicCards={cardsIn(active.topicId)}
-        testCards={plan.topics.flatMap((t) => cardsIn(t.id))}
+        // Cards you made by hand belong to no file, so they join mixed practice.
+        testCards={[...plan.topics.flatMap((t) => cardsIn(t.id)), ...cards.filter((c) => !c.source_id)]}
         onChanged={onChanged}
         onDeleted={onDeleted}
         onClose={() => {
@@ -332,6 +346,26 @@ export default function TestPlan({ uid, testId, testDay, courseId, today, gemini
             </button>
           )}
         </div>
+      )}
+      {newTopics.length > 0 && (
+        <div className={BOX}>
+          <p className="text-sm text-amber-200">Your study guide has topics that aren’t here: {newTopics.map((t) => t.name).join("; ")}</p>
+          <button
+            className={BUTTON}
+            onClick={() => {
+              const added = newTopics.map((t, i) => ({ id: `g${Date.now()}_${i}`, name: t.name }));
+              void changeTopics((topics) => [...topics, ...added.filter((a) => !topics.some((t) => t.name === a.name))]);
+              setRun((n) => n + 1);
+            }}
+          >
+            Add them
+          </button>
+        </div>
+      )}
+      {stale.length > 0 && (
+        <p className="text-xs text-amber-200">
+          Changed since their cards were made: {stale.map((f) => f.title).join("; ")}. Open the topic and tap Remake cards.
+        </p>
       )}
       {upcoming && (
         <div className={BOX}>

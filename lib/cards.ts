@@ -31,6 +31,9 @@ export function plusDays(day: string, days: number): string {
 
 /** Missed comes back tomorrow, partly after a short gap, got it after a longer one. */
 export function reviewCard(card: StudyCard, grade: CardGrade, today: string): StudyCard {
+  // Getting it before it's due proves little: cramming, or a retry right after a miss,
+  // must not push the card further away.
+  if (grade === "GOT" && card.due > today) return card.last === "MISSED" ? card : { ...card, last: grade };
   const gap =
     grade === "MISSED"
       ? 0

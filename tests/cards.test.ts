@@ -25,3 +25,17 @@ describe("study cards", () => {
     expect(cleanCards(raw, ["q"])).toEqual([{ question: "New", answer: "x" }]);
   });
 });
+
+describe("studying ahead", () => {
+  const card: StudyCard = { id: "1", course_id: "c", question: "q", answer: "a", interval_days: 0, due: "2027-01-01", last: null };
+
+  it("doesn't push a card away when you repeat it the same day", () => {
+    const once = reviewCard(card, "GOT", "2027-01-01");
+    expect(reviewCard(once, "GOT", "2027-01-01")).toEqual(once);
+  });
+
+  it("keeps a missed card due tomorrow after a successful retry", () => {
+    const missed = reviewCard(card, "MISSED", "2027-01-01");
+    expect(reviewCard(missed, "GOT", "2027-01-01")).toMatchObject({ due: "2027-01-02", last: "MISSED" });
+  });
+});
