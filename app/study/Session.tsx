@@ -4,10 +4,9 @@ import { useEffect, useState } from "react";
 import type { VaultFile } from "@/features/vault/types";
 import { deleteCard, saveCard } from "@/lib/cardStore";
 import { dueCards, reviewCard, type CardGrade, type StudyCard, type TopicMark } from "@/lib/cards";
-import { paginate } from "@/lib/excerpt";
 import { readGeminiKey } from "@/lib/geminiKey";
 import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
-import { isWorksheet, type Session as Planned, type Step } from "@/lib/session";
+import { isWorksheet, readingNotes, type Session as Planned, type Step } from "@/lib/session";
 
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-sm text-zinc-100";
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B] disabled:opacity-40";
@@ -103,12 +102,7 @@ export default function Session({ storageKey, uid, today, testDay, session, topi
   const drill = session.final && step === "practice" ? EXAM_DRILL[session.kind ?? "general"] : undefined;
   const hint = drill ?? (step === "mixed" || step === "review" || step === "rate" ? undefined : how[step]);
   const sheets = files.filter(isWorksheet);
-  const reading = files
-    .filter((f) => !isWorksheet(f))
-    .map((f) => `${f.title}\n${f.text}${f.truncated ? "\n[Cut off here. Open the original in Classroom for the rest.]" : ""}`)
-    .join("\n\n");
-  const notes = reading || "No notes found for this topic. Worksheets are kept for practice.";
-  const pages = paginate(notes, 4000);
+  const { notes, pages } = readingNotes(files);
   const part = Math.min(page, pages.length - 1);
   const turn = (to: number) => {
     setPage(to);

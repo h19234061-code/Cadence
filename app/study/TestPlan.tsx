@@ -6,8 +6,11 @@ import { extractPages } from "@/features/vault/extract";
 import type { VaultFile } from "@/features/vault/types";
 import { suggestMaterialRole } from "@/features/vault/roles";
 import { fetchMaterials } from "@/lib/materials";
+import { isStudyGuide } from "@/lib/classify";
 import { addCards, deleteCard, saveCard } from "@/lib/cardStore";
-import { applyMark, beforeTest, cleanCards, DAILY_CARD_CALLS, takeCardCalls, topicColour, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
+import { applyMark, beforeTest, cleanCards, DAILY_CARD_CALLS, takeCardCalls, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
+import ExamTools from "@/app/study/ExamTools";
+import MockExam from "@/app/study/MockExam";
 import MissingFiles from "@/app/study/MissingFiles";
 import Session, { readSession } from "@/app/study/Session";
 import { setStyle, useKind } from "@/lib/studyStyle";
@@ -16,7 +19,7 @@ import { FINAL_DAYS, isWorksheet, nextSession, type Session as Planned } from "@
 import { cardStart, hasSource, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
 import { onceAcrossTabs } from "@/lib/lock";
 import { sortRequests, sortWithAi } from "@/lib/sortWithAi";
-import { fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
+import { planColour, fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
@@ -64,6 +67,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const [savedSources, setSavedSources] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState("Loading your topics…");
   const [run, setRun] = useState(0);
+  const [guideText, setGuideText] = useState("");
   const [guide, setGuide] = useState<Plan["topics"]>([]);
   const [newTopic, setNewTopic] = useState("");
   const [removing, setRemoving] = useState("");
@@ -88,7 +92,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     if (!plan) return;
     const changed = plan.topics.flatMap((topic) => {
       const own = cards.filter((c) => c.source_id && where.get(c.source_id) === topic.id);
-      const mark = topicColour(topic, own, today);
+      const mark = planColour(plan, topic, own, today);
       return own.flatMap((c) => {
         const next = beforeTest((c.mark ?? null) !== mark ? applyMark(c, mark, today) : c, today, testDay);
         return next.mark !== c.mark || next.due !== c.due ? [next] : [];
@@ -128,6 +132,20 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     changeTopics((topics) => topics.map((t) => (t.id === id ? edit(t) : t)));
   const place = (moved: Record<string, string>) =>
     update({ ...planRef.current, placed: { ...planRef.current.placed, ...moved } }, { placed: moved });
+
+  /** Adds to the latest saved list, so a result from your other device isn't overwritten. */
+  const addResult = async <K extends "mocks" | "marks">(field: K, entry: NonNullable<Plan[K]>[number]) => {
+    const add = (from: Plan) => ({ [field]: [...(from[field] ?? []), entry] }) as Partial<Plan>;
+    const local = add(planRef.current);
+    planRef.current = { ...planRef.current, ...local };
+    setPlan(planRef.current);
+    try {
+      const latest = await fetchPlan(uid, testId).catch(() => null);
+      await savePlanChange(uid, testId, latest ? add(latest) : local);
+    } catch {
+      setStatus("That result couldn't be saved. Check your connection.");
+    }
+  };
 
   /** One AI request's worth of cards from a file, with copied questions checked against it. */
   const askForCards = async (file: VaultFile, sheet: boolean, text: string, known: string[]): Promise<CardContent[]> => {
@@ -199,13 +217,14 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       if (!alive) return;
       const fromGuide = topicsForTest(materials, testId);
       setGuide(fromGuide);
+      setGuideText(materials.filter((m) => m.deadline_ids.includes(testId) && isStudyGuide(m.name)).map((m) => m.text).join("\n"));
       planRef.current = saved ?? { topics: fromGuide, placed: {}, carded: {} };
       setPlan(planRef.current);
       if (new URLSearchParams(window.location.search).has("start")) {
         window.history.replaceState(null, "", window.location.pathname);
         const own = sortFiles(list, planRef.current);
         const first = nextSession(
-          planRef.current.topics.map((t) => ({ id: t.id, mark: topicColour(t, cardsRef.current.filter((c) => c.source_id && own.get(c.source_id) === t.id), today) })),
+          planRef.current.topics.map((t) => ({ id: t.id, mark: planColour(planRef.current, t, cardsRef.current.filter((c) => c.source_id && own.get(c.source_id) === t.id), today) })),
           planRef.current.done ?? {},
           today,
           testDay,
@@ -295,7 +314,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const cardsIn = (topicId: string) => cards.filter((c) => c.source_id && where.get(c.source_id) === topicId);
   const done = plan.done ?? {};
   const upcoming = nextSession(
-    plan.topics.map((t) => ({ id: t.id, mark: topicColour(t, cardsIn(t.id), today) })),
+    plan.topics.map((t) => ({ id: t.id, mark: planColour(plan, t, cardsIn(t.id), today) })),
     done,
     today,
     testDay,
@@ -422,6 +441,33 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
           {unstudied} topics not studied yet. Do {perDay} sessions a day to cover them before the last {FINAL_DAYS} days.
         </p>
       )}
+      {plan.topics.length > 0 && (
+        <>
+          <MockExam
+            uid={uid}
+            storageKey={`cadence_mock_${uid}_${testId}`}
+            today={today}
+            testDay={testDay}
+            topics={plan.topics.map((t) => ({ id: t.id, name: t.name, cards: cardsIn(t.id) }))}
+            sheetIds={new Set(files.filter((f) => isWorksheet({ ...f, sheet: plan.sheets?.[f.id] })).map((f) => f.id))}
+            history={plan.mocks ?? []}
+            onResult={(result) => void addResult("mocks", result)}
+            onChanged={onChanged}
+          />
+          <ExamTools
+            today={today}
+            guide={guideText}
+            topics={plan.topics.map((t) => ({
+              id: t.id,
+              name: t.name,
+              cards: cardsIn(t.id),
+              texts: files.filter((f) => where.get(f.id) === t.id).map((f) => f.text),
+            }))}
+            marks={plan.marks ?? []}
+            onMark={(mark) => void addResult("marks", mark)}
+          />
+        </>
+      )}
       {sorted.length > 0 && (
         <p className="text-xs text-zinc-300">
           Cards ready for {ready} of {sorted.length} files. {unanswered} of {testCards.length} cards never answered.
@@ -460,7 +506,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         const topicCards = cards.filter((c) => own.some((f) => f.id === c.source_id));
         const count = topicCards.length;
         const chosen = "mark" in topic ? topic.mark : undefined;
-        const mark = topic.id && "name" in topic ? topicColour(topic as Plan["topics"][number], topicCards, today) : null;
+        const mark = topic.id && "name" in topic ? planColour(plan, topic as Plan["topics"][number], topicCards, today) : null;
         const setMark = (value: TopicMark | null) =>
           void editTopic(topic.id, (t) => (value ? { ...t, mark: value } : { id: t.id, name: t.name, ...(t.rated ? { rated: t.rated } : {}) }));
         return (

@@ -5,14 +5,16 @@ import { useEffect, useState } from "react";
 import { readSession } from "@/app/study/Session";
 import { useDailyMinutes } from "@/components/dashboard/TimeLimit";
 import { fetchClassFiles } from "@/features/vault/repository";
-import { topicColour, type StudyCard } from "@/lib/cards";
+import type { VaultFile } from "@/features/vault/types";
+import { type StudyCard } from "@/lib/cards";
 import { fetchCards } from "@/lib/cardStore";
 import type { DeadlineRecord } from "@/lib/firestore";
 import { fetchMaterials } from "@/lib/materials";
-import { nextSession, type Step } from "@/lib/session";
+import { isWorksheet, nextSession, readingNotes, type Session, type Step } from "@/lib/session";
 import { useKind } from "@/lib/studyStyle";
 import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
-import { fetchPlan, sortFiles, topicsForTest, upcomingTests, type TestPlan } from "@/lib/testPlan";
+import { reminderFile } from "@/lib/reminder";
+import { fetchPlan, planColour, sortFiles, topicsForTest, upcomingTests, type TestPlan } from "@/lib/testPlan";
 
 const HOW: Record<Step, [string, string]> = {
   lesson: ["Read your notes", "Read one part at a time."],
@@ -24,10 +26,52 @@ const HOW: Record<Step, [string, string]> = {
   rate: ["Rate yourself", "This decides what comes back sooner."],
 };
 
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const names = (files: VaultFile[]) =>
+  files.slice(0, 3).map((f) => f.title).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
+
+/** What each step holds today, counted the way the study screen picks it. */
+function details(session: Session, { plan, files, cards }: Loaded, savedPart: number): Record<Step, string> {
+  const where = sortFiles(files, plan);
+  const marked = files.map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }));
+  const drill = session.final && EXAM_DRILL[session.kind ?? "general"];
+  const mine = marked.filter((f) => where.get(f.id) === session.topicId);
+  const shown = drill ? marked.filter((f) => where.get(f.id)) : mine;
+  const of = (topicId: string) => cards.filter((c) => c.source_id && where.get(c.source_id) === topicId);
+  const all = [...plan.topics.flatMap((t) => of(t.id)), ...cards.filter((c) => !c.source_id)];
+  const earlier = plan.topics.filter((t) => t.id !== session.topicId && plan.done?.[t.id]).flatMap((t) => of(t.id));
+  const sheets = shown.filter(isWorksheet);
+  const own = of(session.topicId);
+  const fromSheets = (drill ? all : own).filter((c) => sheets.some((f) => f.id === c.source_id));
+  const fromNotes = own.filter((c) => !fromSheets.includes(c));
+  const answer = (fromNotes.length || own.length);
+  const { pages, empty } = readingNotes(mine);
+  const notes = mine.filter((f) => !isWorksheet(f));
+  return {
+    lesson: empty ? "No notes for this topic yet." : `Part ${Math.min(savedPart, pages.length - 1) + 1} of ${pages.length}: ${names(notes)}`,
+    recall: empty ? "Everything you know about this topic." : `Check it against: ${names(notes)}`,
+    review: earlier.length ? count(Math.min(8, earlier.length), "card") : "No earlier cards yet.",
+    cards: answer ? count(Math.min(10, answer), "card") : "No cards yet.",
+    practice: fromSheets.length
+      ? `${count(Math.min(10, fromSheets.length), "question")} from: ${names(sheets)}`
+      : sheets.length ? `Worksheets: ${names(sheets)}` : "No worksheet for this topic. Add one to get questions.",
+    mixed: all.length ? count(Math.min(30, all.length), "card") : "No cards yet.",
+    rate: "One tap.",
+  };
+}
+
+function savedNumber(key: string): number {
+  try {
+    return Number(window.localStorage.getItem(key)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 interface Loaded {
   key: string;
   plan: TestPlan;
-  files: Array<{ id: string; title: string; text: string }>;
+  files: VaultFile[];
   cards: StudyCard[];
 }
 
@@ -96,13 +140,15 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
     const { plan, files, cards } = data;
     const where = sortFiles(files, plan);
     const done = plan.done ?? {};
-    const resume = readSession(`cadence_session_${uid}_${test.id}`, today)?.session;
+    const sessionKey = `cadence_session_${uid}_${test.id}`;
+    const saved = readSession(sessionKey, today);
+    const resume = saved?.session;
     const session =
       resume ??
       nextSession(
         plan.topics.map((t) => ({
           id: t.id,
-          mark: topicColour(t, cards.filter((c) => c.source_id && where.get(c.source_id) === t.id), today),
+          mark: planColour(plan, t, cards.filter((c) => c.source_id && where.get(c.source_id) === t.id), today),
         })),
         done,
         today,
@@ -112,7 +158,8 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
       );
     const studied = !resume && Object.values(done).includes(today);
     const noCards = !session?.final && !cards.some((c) => c.source_id && where.get(c.source_id) === session?.topicId);
-    body = !session ? (
+    const what = session && details(session, data, savedNumber(`cadence_read_${sessionKey}_${session.topicId}`));
+    body = !session || !what ? (
       <>
         <p className="text-sm text-zinc-400">This test has no topics yet.</p>
         <Link href="/study" className="text-sm text-white underline">Add its topics</Link>
@@ -123,11 +170,14 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
           {studied ? "Done for today. If you have time: " : ""}
           {plan.topics.find((t) => t.id === session.topicId)?.name}
         </p>
-        <p className="text-sm text-zinc-300">About {session.steps.reduce((sum, s) => sum + s.minutes, 0)} minutes</p>
+        <p className="text-sm text-zinc-300">
+          {count(session.steps.length, "part")}, about {session.steps.reduce((sum, s) => sum + s.minutes, 0)} minutes
+        </p>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-zinc-200">
-          {session.steps.map((s) => (
+          {session.steps.map((s, i) => (
             <li key={s.step}>
-              {HOW[s.step][0]} ({s.minutes} min)
+              {HOW[s.step][0]} ({s.minutes} min){saved && i < saved.at ? " ✓" : ""}
+              <span className="block break-words text-xs text-zinc-200">{what[s.step]}</span>
               <span className="block text-xs text-zinc-400">{(session.final && s.step === "practice" && EXAM_DRILL[session.kind ?? "general"]) || (s.step !== "review" && s.step !== "mixed" && s.step !== "rate" && GUIDES[session.kind ?? "general"].how[s.step]) || HOW[s.step][1]}</span>
             </li>
           ))}
@@ -146,7 +196,40 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
         {test.title}, {test.due_date}
       </p>
       {body}
+      {data && data.cards.some((c) => c.mistake) && (
+        <Link href="/study" className="block text-xs text-amber-200 underline">
+          {count(data.cards.filter((c) => c.mistake).length, "mistake")} to redo
+        </Link>
+      )}
+      <Reminder today={today} testDay={test.due_date} title={test.title} />
     </Box>
+  );
+}
+
+function Reminder({ today, testDay, title }: { today: string; testDay: string; title: string }) {
+  const [time, setTime] = useState("17:00");
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([reminderFile(time, today, testDay, title)], { type: "text/calendar" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cadence-reminder.ics";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+      Daily reminder at
+      <input
+        type="time"
+        aria-label="Reminder time"
+        className="rounded-lg border border-[#27272A] bg-[#09090B] p-1 text-zinc-100"
+        value={time}
+        onChange={(e) => setTime(e.target.value)}
+      />
+      <button className="rounded-lg border border-[#27272A] px-3 py-1 text-zinc-200" disabled={!time} onClick={download}>
+        Add to my calendar
+      </button>
+    </div>
   );
 }
 

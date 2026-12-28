@@ -5,7 +5,23 @@ import { isStudyGuide } from "@/lib/classify";
 import { guideTopics, matchTopics } from "@/lib/guideTopics";
 import type { DeadlineRecord } from "@/lib/firestore";
 import type { MaterialRecord } from "@/lib/materials";
-import type { TopicMark } from "@/lib/cards";
+import { topicColour, type StudyCard, type TopicMark } from "@/lib/cards";
+
+export interface MockResult {
+  day: string;
+  score: number;
+  total: number;
+  byTopic: Array<{ name: string; score: number; total: number }>;
+}
+
+/** A mark you got at school. `topicId` is "" for the whole test. */
+export interface RealMark {
+  day: string;
+  name: string;
+  score: number;
+  outOf: number;
+  topicId: string;
+}
 
 /** users/{uid}/test_plans/{deadlineId}: your topics for one test. */
 export interface TestPlan {
@@ -19,6 +35,8 @@ export interface TestPlan {
   sheets?: Record<string, boolean>;
   /** The last day each topic had a finished session. */
   done?: Record<string, string>;
+  mocks?: MockResult[];
+  marks?: RealMark[];
 }
 
 /** Tests still to come, nearest first. */
@@ -58,7 +76,7 @@ export async function fetchPlan(uid: string, deadlineId: string, cached = false)
   const snap = await (cached ? getDocFromCache : getDoc)(planDoc(uid, deadlineId));
   if (!snap.exists()) return null;
   const data = snap.data() as Partial<TestPlan>;
-  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {} };
+  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [] };
 }
 
 /** Records one file without overwriting changes made to the rest of the plan meanwhile. */
@@ -73,4 +91,15 @@ export async function savePlanChange(uid: string, deadlineId: string, change: Pa
 
 export async function savePlan(uid: string, deadlineId: string, plan: TestPlan) {
   await settleWrite(setDoc(planDoc(uid, deadlineId), plan));
+}
+
+/** The topic's colour, pulled down by a weak school mark until you rate it Well on a later day. */
+export function planColour(plan: TestPlan, topic: TestPlan["topics"][number], cards: StudyCard[], today: string): TopicMark | null {
+  const colour = topicColour(topic, cards, today);
+  if (topic.mark) return colour;
+  const mark = [...(plan.marks ?? [])].reverse().find((m) => m.topicId === topic.id || m.topicId === "");
+  if (!mark || (topic.rated?.mark === "GREEN" && topic.rated.day > mark.day)) return colour;
+  const share = mark.score / mark.outOf;
+  if (share < 0.7) return "RED";
+  return share < 0.85 && colour !== "RED" ? "YELLOW" : colour;
 }

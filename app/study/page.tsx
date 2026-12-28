@@ -275,6 +275,11 @@ export default function StudyPage() {
           <button className={`${BUTTON} w-full`} disabled={busy || due.length === 0} onClick={() => { clearAnswer(); setQueue(due); }}>
             {due.length ? `Quick review (${due.length} due cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
           </button>
+          {cards.some((c) => c.mistake) && (
+            <button className={`${BUTTON} w-full`} disabled={busy} onClick={() => { clearAnswer(); setQueue(cards.filter((c) => c.mistake)); }}>
+              Mistake list ({cards.filter((c) => c.mistake).length}): right on 2 separate days clears one
+            </button>
+          )}
           <details className="space-y-3" open={cards.length === 0 || undefined}>
             <summary className="text-sm text-zinc-300">More tools: make or edit cards</summary>
           <div className={`${BOX} space-y-3`}>

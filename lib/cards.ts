@@ -17,6 +17,8 @@ export interface StudyCard extends CardContent {
   source_id?: string;
   /** How well you know its topic. Weak topics come back sooner. */
   mark?: TopicMark | null;
+  /** Set when you miss it. Cleared after you get it right on two later days. */
+  mistake?: { day: string; right: string[] };
   interval_days: number;
   /** YYYY-MM-DD */
   due: string;
@@ -33,6 +35,23 @@ export function plusDays(day: string, days: number): string {
 
 /** Missed comes back tomorrow, partly after a short gap, got it after a longer one. */
 export function reviewCard(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
+  return trackMistake(schedule(card, grade, today, testDay), grade, today);
+}
+
+/** Keeps a missed question on the mistake list, and coming back daily, until it's proven. */
+function trackMistake(card: StudyCard, grade: CardGrade, today: string): StudyCard {
+  const { mistake, ...rest } = card;
+  let open = grade === "GOT" ? mistake : { day: today, right: [] };
+  if (grade === "GOT" && mistake && today > mistake.day && !mistake.right.includes(today)) {
+    open = { ...mistake, right: [...mistake.right, today] };
+    if (open.right.length >= 2) return rest;
+  }
+  if (!open) return card;
+  const tomorrow = plusDays(today, 1);
+  return { ...card, mistake: open, due: card.due > tomorrow ? tomorrow : card.due };
+}
+
+function schedule(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
   // Getting it before it's due proves little: cramming, or a retry right after a miss,
   // must not push the card further away.
   if (grade === "GOT" && card.due > today) return card.last === "MISSED" ? card : { ...card, last: grade };

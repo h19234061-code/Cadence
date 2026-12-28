@@ -1,4 +1,5 @@
 /** Plans one guided session a day for a test. No AI. */
+import { paginate } from "@/lib/excerpt";
 import { diffDays } from "@/lib/scheduler";
 import type { TopicMark } from "@/lib/cards";
 import { EXAM_DRILL, GUIDES, type Kind } from "@/lib/subjects";
@@ -26,6 +27,16 @@ export function isWorksheet(file: { title: string; materialRole?: string; text?:
   if (file.sheet !== undefined) return file.sheet;
   const answers = file.text?.match(/^\s*(answer|ans)\s*\d*\s*:/gim)?.length ?? 0;
   return file.materialRole === "worksheets" || WORKSHEET.test(file.title) || answers >= 2;
+}
+
+/** A topic's notes as the lesson shows them. Worksheets are left out. */
+export function readingNotes(files: Array<{ title: string; text: string; truncated?: boolean; materialRole?: string; sheet?: boolean }>) {
+  const reading = files
+    .filter((f) => !isWorksheet(f))
+    .map((f) => `${f.title}\n${f.text}${f.truncated ? "\n[Cut off here. Open the original in Classroom for the rest.]" : ""}`)
+    .join("\n\n");
+  const notes = reading || "No notes found for this topic. Worksheets are kept for practice.";
+  return { notes, pages: paginate(notes, 4000), empty: !reading };
 }
 
 interface Topic {

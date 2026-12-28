@@ -6,8 +6,13 @@ import type { DeadlineRecord } from "@/lib/firestore";
 
 vi.mock("@/lib/firebase", () => ({ db: null }));
 vi.mock("@/lib/materials", () => ({ fetchMaterials: async () => [] }));
-vi.mock("@/lib/cardStore", () => ({ fetchCards: async () => [], saveCard: vi.fn(), deleteCard: vi.fn() }));
-vi.mock("@/features/vault/repository", () => ({ fetchClassFiles: async () => ({ ok: true, value: [] }) }));
+vi.mock("@/lib/cardStore", () => ({ fetchCards: async () => [
+  { id: "1", course_id: "c", source_id: "n", question: "q", answer: "a", interval_days: 0, due: "2026-12-28", last: null },
+], saveCard: vi.fn(), deleteCard: vi.fn() }));
+vi.mock("@/features/vault/repository", () => ({ fetchClassFiles: async () => ({ ok: true, value: [
+  { id: "n", title: "Naming compounds notes", text: "Alkanes end in ane.", contentHash: "a" },
+  { id: "w", title: "Naming compounds worksheet", text: "Name CH4.", contentHash: "b" },
+] }) }));
 vi.mock("@/lib/testPlan", async (original) => ({
   ...(await original<typeof import("@/lib/testPlan")>()),
   fetchPlan: async () => ({ topics: [{ id: "t0", name: "Naming Compounds" }], placed: {}, carded: {}, done: {} }),
@@ -25,7 +30,10 @@ const test = { id: "e", course_id: "c", title: "Chemistry Midterm", type: "EXAM"
 it("says what to study, how, and for how long within your limit", async () => {
   render(<StudyToday uid="u" today="2026-12-28" deadlines={[test]} lastSynced={null} />);
   expect(await screen.findByText("Naming Compounds")).toBeTruthy();
-  expect(screen.getByText("About 20 minutes")).toBeTruthy();
+  expect(screen.getByText("5 parts, about 20 minutes")).toBeTruthy();
+  expect(screen.getByText("Part 1 of 1: Naming compounds notes")).toBeTruthy();
+  expect(screen.getByText("1 card")).toBeTruthy();
+  expect(screen.getByText("Worksheets: Naming compounds worksheet")).toBeTruthy();
   expect(screen.getByText("Start session").getAttribute("href")).toBe("/study?start=1");
 });
 
