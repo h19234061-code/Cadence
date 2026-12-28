@@ -7,7 +7,8 @@ import type { VaultFile } from "@/features/vault/types";
 import { suggestMaterialRole } from "@/features/vault/roles";
 import { fetchMaterials } from "@/lib/materials";
 import { isStudyGuide } from "@/lib/classify";
-import { addCards, deleteCard, saveCard } from "@/lib/cardStore";
+import { addCards, fetchCards, saveCard, swapCards } from "@/lib/cardStore";
+import { isUnchecked, planSwap } from "@/lib/remake";
 import { applyMark, beforeTest, cleanCards, DAILY_CARD_CALLS, takeCardCalls, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import ExamTools from "@/app/study/ExamTools";
 import MockExam from "@/app/study/MockExam";
@@ -73,6 +74,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const [removing, setRemoving] = useState("");
   const [sorting, setSorting] = useState(false);
   const [remaking, setRemaking] = useState("");
+  const [working, setWorking] = useState(false);
   const [pasted, setPasted] = useState<Record<string, string>>({});
   const sessionKey = `cadence_session_${uid}_${testId}`;
   const kind = useKind(uid, courseId, courseName);
@@ -80,10 +82,21 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const planRef = useRef<Plan>({ topics: [], placed: {}, carded: {} });
   const cardsRef = useRef(cards);
   const stopped = useRef(false);
+  const activeRef = useRef(active);
+  const mounted = useRef(true);
 
   useEffect(() => {
     cardsRef.current = cards;
   }, [cards]);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const where = useMemo(() => (plan ? sortFiles(files, plan) : new Map<string, string>()), [files, plan]);
 
@@ -148,7 +161,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   };
 
   /** One AI request's worth of cards from a file, with copied questions checked against it. */
-  const askForCards = async (file: VaultFile, sheet: boolean, text: string, known: string[]): Promise<CardContent[]> => {
+  const askForCards = async (file: VaultFile, sheet: boolean, text: string, known: string[]): Promise<{ cards: CardContent[]; rejected: number }> => {
     const request = () =>
       fetch("/api/cards", {
         method: "POST",
@@ -166,38 +179,87 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     const data = (await res.json().catch(() => ({}))) as { cards?: unknown; error?: string };
     if (!res.ok) throw new Error(data.error ?? "The AI didn't answer.");
     // A card whose source line isn't in the file can't be trusted.
-    const made = cleanCards(data.cards, known).filter((c) => hasSource(c.source, file.text));
+    const sent = cleanCards(data.cards, known);
     // A worksheet question that isn't in the worksheet was rewritten or invented.
-    return sheet ? made.filter((c) => inText(c.question, file.text)) : made;
+    const passed = sent.filter((c) => hasSource(c.source, file.text) && (!sheet || inText(c.question, file.text)));
+    return { cards: passed, rejected: sent.length - passed.length };
   };
   const sheetOf = (file: VaultFile) => isWorksheet({ ...file, sheet: planRef.current.sheets?.[file.id] });
 
-  /** New cards first, so the old ones survive if the AI fails. */
+  /** A session or mock exam holds on to cards, so they are only swapped between them. */
+  const inUse = () => {
+    if (activeRef.current) return true;
+    try {
+      return Boolean(window.localStorage.getItem(`cadence_mock_${uid}_${testId}`));
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * New cards first, so the old ones survive if the AI fails. `replace` picks which old cards go.
+   * "gone" means you left the screen or pressed Stop before anything was changed.
+   */
+  const remakeFile = async (file: VaultFile, replace: (c: StudyCard) => boolean, alive: () => boolean) => {
+    const own = (list: StudyCard[]) => list.filter((c) => c.source_id === file.id);
+    const had = own(cardsRef.current).some(replace);
+    const staying = own(cardsRef.current).filter((c) => !replace(c)).map((c) => c.question);
+    const made: CardContent[] = [];
+    let rejected = 0;
+    for (let at = 0; at < Math.min(file.text.length, PART * PARTS); at += PART) {
+      const part = await askForCards(file, sheetOf(file), file.text.slice(at, at + PART), [...staying, ...made.map((c) => c.question)]);
+      made.push(...part.cards);
+      rejected += part.rejected;
+    }
+    while (alive() && inUse()) {
+      setStatus("New cards are ready. They swap in when you finish your session or mock exam.");
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    if (!alive()) return { result: "gone" as const, rejected };
+    // Read again, so answers given meanwhile (here or on your other device) aren't lost.
+    const old = own(await fetchCards(uid, courseId)).filter(replace);
+    // Your other device already remade this file: adding these would make doubles.
+    if (had && old.length === 0) return { result: "done" as const, rejected };
+    const swap = planSwap(old, made);
+    if (!swap) return { result: "kept" as const, rejected };
+    const added = await swapCards(uid, courseId, swap, today, file.id);
+    const gone = new Set(swap.removed);
+    cardsRef.current = [...cardsRef.current.filter((c) => !gone.has(c.id)).map((c) => swap.updated.find((u) => u.id === c.id) ?? c), ...added];
+    swap.removed.forEach(onDeleted);
+    onChanged(swap.updated);
+    onAdded(added);
+    await saveCarded(uid, testId, file.id, file.contentHash);
+    planRef.current = { ...planRef.current, carded: { ...planRef.current.carded, [file.id]: file.contentHash } };
+    return { result: "done" as const, rejected };
+  };
+
   const remake = async (file: VaultFile) => {
     setRemaking("");
     if (!geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
     if (!takeCardCalls(today, partsLeft(file.text.length, 0))) return setStatus("Today's AI limit for cards is used up. Try tomorrow.");
     setStatus(`Remaking cards: ${file.title}`);
     try {
-      const made: CardContent[] = [];
-      for (let at = 0; at < Math.min(file.text.length, PART * PARTS); at += PART) {
-        made.push(...(await askForCards(file, sheetOf(file), file.text.slice(at, at + PART), made.map((c) => c.question))));
-      }
-      if (made.length === 0) return setStatus("No cards could be made, so the old ones are kept.");
-      const old = cardsRef.current.filter((c) => c.source_id === file.id);
-      const added = await addCards(uid, courseId, made, today, file.id);
-      cardsRef.current = [...cardsRef.current.filter((c) => c.source_id !== file.id), ...added];
-      onAdded(added);
-      for (const c of old) {
-        onDeleted(c.id);
-        await deleteCard(uid, c.id);
-      }
-      await saveCarded(uid, testId, file.id, file.contentHash);
-      planRef.current = { ...planRef.current, carded: { ...planRef.current.carded, [file.id]: file.contentHash } };
-      setStatus("");
+      await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
+        const { result } = await remakeFile(file, (c) => !c.keep, () => mounted.current);
+        if (result !== "gone") setStatus(result === "kept" ? "Too few new cards passed the source check, so the old ones are kept." : "");
+      });
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "The cards couldn't be remade.");
     }
+  };
+
+  const saveRemake = async (state: NonNullable<Plan["remake"]>) => {
+    planRef.current = { ...planRef.current, remake: state };
+    setPlan(planRef.current);
+    await savePlanChange(uid, testId, { remake: state });
+  };
+
+  const startRemake = async () => {
+    if (!geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
+    // Pressing again retries the files whose old cards were kept.
+    setWorking(true);
+    await saveRemake({ rejected: planRef.current.remake?.rejected ?? 0, skipped: [] }).catch(() => {});
+    setRun((n) => n + 1);
   };
 
   const loadFiles = async () => {
@@ -215,6 +277,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     const work = async () => {
       const [saved, materials, list] = await Promise.all([fetchPlan(uid, testId), fetchMaterials(uid, courseId), loadFiles()]);
       if (!alive) return;
+      setWorking(true);
       const fromGuide = topicsForTest(materials, testId);
       setGuide(fromGuide);
       setGuideText(materials.filter((m) => m.deadline_ids.includes(testId) && isStudyGuide(m.name)).map((m) => m.text).join("\n"));
@@ -250,14 +313,16 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         testDay
       )?.topicId;
       todo.sort((a, b) => Number(where.get(b.file.id) === first) - Number(where.get(a.file.id) === first));
+      const limitReached = () =>
+        setStatus(
+          nearest
+            ? `Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow when you open this test.`
+            : "The rest of today's AI requests are kept for your nearest test."
+        );
       for (const [i, { file, from }] of todo.entries()) {
         if (!alive || stopped.current) return setStatus("");
         if (!takeCardCalls(today, partsLeft(file.text.length, from), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) {
-          return setStatus(
-            nearest
-              ? `Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow.`
-              : "The rest of today's AI requests are kept for your nearest test."
-          );
+          return limitReached();
         }
         setStatus(`Making cards ${i + 1} of ${todo.length}: ${file.title}`);
         await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
@@ -268,7 +333,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
             file,
             latest?.startsWith(`${file.contentHash}#`) ? Number(latest.split("#")[1]) : from,
             async (text) => {
-              const part = await askForCards(file, sheetOf(file), text, cardsRef.current.map((c) => c.question));
+              const { cards: part } = await askForCards(file, sheetOf(file), text, cardsRef.current.map((c) => c.question));
               const added = part.length > 0 ? await addCards(uid, courseId, part, today, file.id) : [];
               cardsRef.current = [...cardsRef.current, ...added];
               onAdded(added);
@@ -281,11 +346,38 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         });
         if (!alive) return;
       }
+
+      // Remaking unchecked cards comes after files that have no cards at all.
+      const asked = planRef.current.remake;
+      if (asked) {
+        const redo = list.filter(
+          (f) => where.get(f.id) && !asked.skipped.includes(f.id) && cardsRef.current.some((c) => c.source_id === f.id && isUnchecked(c))
+        );
+        if (redo.length > 0 && !geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
+        for (const [i, file] of redo.entries()) {
+          if (!alive || stopped.current) return setStatus("");
+          if (!takeCardCalls(today, partsLeft(file.text.length, 0), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) return limitReached();
+          setStatus(`Remaking unchecked cards ${i + 1} of ${redo.length}: ${file.title}`);
+          await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
+            const { result, rejected } = await remakeFile(file, isUnchecked, () => alive && !stopped.current);
+            const before = planRef.current.remake ?? asked;
+            await saveRemake({
+              rejected: before.rejected + rejected,
+              skipped: result === "kept" ? [...before.skipped, file.id] : before.skipped,
+            });
+          });
+          if (!alive) return;
+        }
+      }
       setStatus("");
     };
-    work().catch((err: unknown) => {
-      if (alive) setStatus(`${err instanceof Error ? err.message : "Something went wrong."} Your saved cards still work.`);
-    });
+    work()
+      .catch((err: unknown) => {
+        if (alive) setStatus(`${err instanceof Error ? err.message : "Something went wrong."} Your saved cards still work.`);
+      })
+      .finally(() => {
+        if (alive) setWorking(false);
+      });
     return () => {
       alive = false;
     };
@@ -357,6 +449,13 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const unstudied = plan.topics.filter((t) => !plan.done?.[t.id]).length;
   const daysLeft = Math.round((Date.parse(testDay) - Date.parse(today)) / 86_400_000) - FINAL_DAYS;
   const perDay = Math.ceil(unstudied / Math.max(1, daysLeft));
+
+  // Unchecked cards can only be remade from a file that is still here and in a topic.
+  const redoable = new Set(sorted.map((f) => f.id));
+  const unchecked = cards.filter((c) => isUnchecked(c) && redoable.has(c.source_id ?? ""));
+  const uncheckedFiles = new Set(unchecked.map((c) => c.source_id));
+  const skippedFiles = (plan.remake?.skipped ?? []).filter((id) => uncheckedFiles.has(id)).length;
+  const cantRemake = cards.filter((c) => !c.source && !c.keep && !redoable.has(c.source_id ?? "")).length;
 
   if (active) {
     return (
@@ -471,6 +570,32 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       {sorted.length > 0 && (
         <p className="text-xs text-zinc-300">
           Cards ready for {ready} of {sorted.length} files. {unanswered} of {testCards.length} cards never answered.
+        </p>
+      )}
+      {(unchecked.length > 0 || plan.remake) && (
+        <div className={BOX}>
+          <p className="text-xs text-zinc-300">
+            Unchecked cards left: {unchecked.length} (in {uncheckedFiles.size} files).
+            {plan.remake ? ` New cards rejected by the source check: ${plan.remake.rejected}.` : ""}
+          </p>
+          {skippedFiles > 0 && (
+            <p className="text-xs text-amber-200">{skippedFiles} files kept their old cards because too few new ones passed.</p>
+          )}
+          {unchecked.length > 0 && (
+            <>
+              <p className="text-xs text-zinc-400">
+                Edited a card before this update? Open All cards below and tap Save on it first, so it is kept.
+              </p>
+              <button className={`${BUTTON} w-full`} disabled={working} onClick={() => void startRemake()}>
+                Remake all unchecked cards
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {cantRemake > 0 && (
+        <p className="text-xs text-zinc-400">
+          {cantRemake} other unchecked cards can’t be remade here (pasted notes, photos, or a file that is gone or unsorted). Check them by hand.
         </p>
       )}
       {stale.length > 0 && (

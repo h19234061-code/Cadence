@@ -2,6 +2,7 @@ import { collection, deleteDoc, doc, getDocs, getDocsFromCache, query, setDoc, w
 import { db } from "@/lib/firebase";
 import { settleWrite } from "@/lib/settleWrite";
 import type { CardContent, StudyCard } from "@/lib/cards";
+import type { Swap } from "@/lib/remake";
 
 function cards(uid: string) {
   if (!db) throw new Error("Cloud Firestore is not configured.");
@@ -24,6 +25,22 @@ export async function addCards(uid: string, courseId: string, list: CardContent[
     batch.set(ref, data);
     return { ...data, id: ref.id };
   });
+  await settleWrite(batch.commit());
+  return added;
+}
+
+/** Old cards out and new ones in, all at once, so a lost connection can't leave half. */
+export async function swapCards(uid: string, courseId: string, swap: Swap, today: string, sourceId: string) {
+  const base = cards(uid);
+  const batch = writeBatch(base.firestore);
+  const added = swap.fresh.map((content): StudyCard => {
+    const ref = doc(base);
+    const data = { ...content, source_id: sourceId, course_id: courseId, interval_days: 0, due: today, last: null };
+    batch.set(ref, data);
+    return { ...data, id: ref.id };
+  });
+  for (const { id, ...data } of swap.updated) batch.set(doc(base, id), data);
+  for (const id of swap.removed) batch.delete(doc(base, id));
   await settleWrite(batch.commit());
   return added;
 }

@@ -169,7 +169,7 @@ export default function StudyPage() {
       clearAnswer();
     });
 
-  const edit = (target: StudyCard, change: Partial<CardContent>) =>
+  const edit = (target: StudyCard, change: Partial<StudyCard>) =>
     setCards((list) => list.map((c) => (c.id === target.id ? { ...c, ...change } : c)));
 
   const due = dueCards(cards, today);
@@ -310,12 +310,22 @@ export default function StudyPage() {
           {cards.length > 0 && (
             <details className={BOX}>
               <summary className="text-sm text-white">All cards ({cards.length})</summary>
+              <p className="mt-2 text-xs text-zinc-400">A card you Save is never replaced when cards are remade.</p>
               {cards.map((c) => (
                 <div key={c.id} className="mt-3 space-y-1">
                   <input aria-label="Question" className={INPUT} value={c.question} onChange={(e) => edit(c, { question: e.target.value })} />
                   <textarea aria-label="Key points" className={INPUT} rows={2} value={c.answer} onChange={(e) => edit(c, { answer: e.target.value })} />
                   <div className="flex gap-2">
-                    <button className={BUTTON} disabled={busy} onClick={() => void run(() => saveCard(user.uid, c))}>Save</button>
+                    <button
+                      className={BUTTON}
+                      disabled={busy}
+                      onClick={() => {
+                        edit(c, { keep: true });
+                        void run(() => saveCard(user.uid, { ...c, keep: true }));
+                      }}
+                    >
+                      Save
+                    </button>
                     <button className={BUTTON} disabled={busy} onClick={() => void remove(c)}>Delete</button>
                   </div>
                 </div>

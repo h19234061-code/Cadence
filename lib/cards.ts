@@ -17,6 +17,8 @@ export interface StudyCard extends CardContent {
   source_id?: string;
   /** How well you know its topic. Weak topics come back sooner. */
   mark?: TopicMark | null;
+  /** Remaking never removes it: you edited it, or it's on the mistake list with no new match. */
+  keep?: boolean;
   /** Set when you miss it. Cleared after you get it right on two later days. */
   mistake?: { day: string; right: string[] };
   interval_days: number;
