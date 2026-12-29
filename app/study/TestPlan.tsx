@@ -13,6 +13,8 @@ import { applyMark, beforeTest, cleanCards, DAILY_CARD_CALLS, takeCardCalls, typ
 import ExamTools from "@/app/study/ExamTools";
 import MockExam from "@/app/study/MockExam";
 import MissingFiles from "@/app/study/MissingFiles";
+import ReadyCheck from "@/app/study/ReadyCheck";
+import type { ReadyState } from "@/lib/ready";
 import Session, { readSession } from "@/app/study/Session";
 import { setStyle, useKind } from "@/lib/studyStyle";
 import { EXAM_DRILL, GUIDES, type Kind } from "@/lib/subjects";
@@ -144,6 +146,18 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     changeTopics((topics) => topics.map((t) => (t.id === id ? edit(t) : t)));
   const place = (moved: Record<string, string>) =>
     update({ ...planRef.current, placed: { ...planRef.current.placed, ...moved } }, { placed: moved });
+
+  /** Saves only what changed, so ticks made on your other device stay. */
+  const saveReady = (change: ReadyState) => {
+    const old = planRef.current.ready ?? {};
+    const ready: ReadyState = {
+      right: { ...old.right, ...change.right },
+      wrong: { ...old.wrong, ...change.wrong },
+      sheets: { ...old.sheets, ...change.sheets },
+      drawn: { ...old.drawn, ...change.drawn },
+    };
+    void update({ ...planRef.current, ready }, { ready: change });
+  };
 
   /** Adds to the latest saved list, so a result from your other device isn't overwritten. */
   const addResult = async <K extends "mocks" | "marks">(field: K, entry: NonNullable<Plan[K]>[number]) => {
@@ -567,6 +581,35 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
             }))}
             marks={plan.marks ?? []}
             onMark={(mark) => void addResult("marks", mark)}
+          />
+          <ReadyCheck
+            uid={uid}
+            today={today}
+            testDay={testDay}
+            topics={plan.topics.map((t) => ({
+              id: t.id,
+              name: t.name,
+              cards: cardsIn(t.id),
+              files: files
+                .filter((f) => where.get(f.id) === t.id)
+                .map((f) => ({
+                  id: f.id,
+                  title: f.title,
+                  worksheet: isSheet(f),
+                  url: f.externalSourceId?.startsWith("classroom-file:")
+                    ? `https://drive.google.com/file/d/${encodeURIComponent(f.externalSourceId.slice("classroom-file:".length))}/view`
+                    : undefined,
+                })),
+            }))}
+            mocks={plan.mocks ?? []}
+            state={plan.ready ?? {}}
+            onSave={saveReady}
+            onAsked={(card) => {
+              const asked = { ...card, misses: 0 };
+              onChanged([asked]);
+              saveCard(uid, asked).catch(() => setStatus("That couldn't be saved. Check your connection."));
+            }}
+            onDeleted={onDeleted}
           />
         </>
       )}

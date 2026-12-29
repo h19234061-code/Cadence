@@ -19,6 +19,8 @@ export interface StudyCard extends CardContent {
   mark?: TopicMark | null;
   /** Remaking never removes it: you edited it, or it's on the mistake list with no new match. */
   keep?: boolean;
+  /** How many times you've missed it since you last asked about it. */
+  misses?: number;
   /** Set when you miss it. Cleared after you get it right on two later days. */
   mistake?: { day: string; right: string[] };
   interval_days: number;
@@ -37,7 +39,8 @@ export function plusDays(day: string, days: number): string {
 
 /** Missed comes back tomorrow, partly after a short gap, got it after a longer one. */
 export function reviewCard(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
-  return trackMistake(schedule(card, grade, today, testDay), grade, today);
+  const next = trackMistake(schedule(card, grade, today, testDay), grade, today);
+  return grade === "MISSED" ? { ...next, misses: (card.misses ?? 0) + 1 } : next;
 }
 
 /** Keeps a missed question on the mistake list, and coming back daily, until it's proven. */

@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import ReadyCheck from "@/app/study/ReadyCheck";
+import { reviewCard, type StudyCard } from "@/lib/cards";
+import { cardsToCheck, mockDates, notReady } from "@/lib/ready";
+
+const remove = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/cardStore", () => ({ deleteCard: remove }));
+
+const card = (id: string): StudyCard => ({ id, course_id: "c", question: `Q ${id}`, answer: "A", interval_days: 0, due: "2027-01-01", last: null });
+const topic = { id: "t", name: "Naming" };
+const many = Array.from({ length: 14 }, (_, i) => card(String(i)));
+
+afterEach(cleanup);
+
+describe("ready rules", () => {
+  it("asks for 10 cards, or all of them after two wrong ones", () => {
+    expect(cardsToCheck("t", many, {}).left).toBe(10);
+    expect(cardsToCheck("t", many, { wrong: { t: 2 } }).left).toBe(14);
+  });
+
+  it("is ready only with cards checked, worksheets marked, diagrams done and 85% in the latest mock", () => {
+    const state = { right: { a: true }, sheets: { w: { score: 9, outOf: 10, day: "2027-01-02" } }, drawn: { t: "2027-01-02" } };
+    const mock = (score: number) => ({ day: "2027-01-10", score, total: 20, byTopic: [{ name: "Naming", score, total: 20 }] });
+    expect(notReady(topic, [card("a")], ["w"], [mock(17)], state)).toEqual([]);
+    expect(notReady(topic, [card("a")], ["w"], [mock(18), mock(10)], state)).toEqual(["mock 50%, needs 85%"]);
+    expect(notReady(topic, [], ["w"], [], {})).toEqual(["no cards yet", "1 worksheets to solve", "diagrams not done", "no mock score yet"]);
+  });
+
+  it("plans the mocks before the test and counts misses", () => {
+    expect(mockDates("2027-01-21", []).map((m) => m.day)).toEqual(["2027-01-10", "2027-01-17"]);
+    const twice = reviewCard(reviewCard(card("a"), "MISSED", "2027-01-01"), "MISSED", "2027-01-02");
+    expect(twice.misses).toBe(2);
+  });
+});
+
+it("deletes a wrong card only on the second tap", async () => {
+  const onSave = vi.fn();
+  render(
+    <ReadyCheck uid="u" today="2026-12-29" testDay="2027-01-21" mocks={[]} state={{}} onSave={onSave} onAsked={() => {}} onDeleted={() => {}}
+      topics={[{ ...topic, cards: [card("a")], files: [] }]} />
+  );
+  fireEvent.click(screen.getByText("Wrong"));
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Tap again to delete it"));
+  await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith({ wrong: { t: 1 } }));
+  expect(remove).toHaveBeenCalledWith("u", "a");
+});

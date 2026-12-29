@@ -7,6 +7,7 @@ import type { DeadlineRecord } from "@/lib/firestore";
 import type { MaterialRecord } from "@/lib/materials";
 import { topicColour, type StudyCard, type TopicMark } from "@/lib/cards";
 import type { FileVerdict } from "@/lib/sortWithAi";
+import type { ReadyState } from "@/lib/ready";
 
 export interface MockResult {
   day: string;
@@ -38,6 +39,8 @@ export interface TestPlan {
   done?: Record<string, string>;
   mocks?: MockResult[];
   marks?: RealMark[];
+  /** What you've ticked off in the Ready check. */
+  ready?: ReadyState;
   /** What the AI made of each file. `v` says which file and topics it saw, so it isn't asked twice. */
   ai?: Record<string, FileVerdict & { v: string }>;
   /** Set once you ask for unchecked cards to be remade. `skipped` files kept their old cards. */
@@ -90,7 +93,7 @@ export async function fetchPlan(uid: string, deadlineId: string, cached = false)
   const snap = await (cached ? getDocFromCache : getDoc)(planDoc(uid, deadlineId));
   if (!snap.exists()) return null;
   const data = snap.data() as Partial<TestPlan>;
-  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [], ai: data.ai ?? {}, ...(data.remake ? { remake: data.remake } : {}) };
+  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [], ai: data.ai ?? {}, ready: data.ready ?? {}, ...(data.remake ? { remake: data.remake } : {}) };
 }
 
 /** Records one file without overwriting changes made to the rest of the plan meanwhile. */
