@@ -172,7 +172,7 @@ export default function StudyPage() {
   const edit = (target: StudyCard, change: Partial<StudyCard>) =>
     setCards((list) => list.map((c) => (c.id === target.id ? { ...c, ...change } : c)));
 
-  const due = dueCards(cards, today);
+  const due = dueCards(cards.filter((c) => !c.unseen), today);
 
   if (!user) return <p className="p-6 text-sm text-zinc-400">Sign in to study.</p>;
 
@@ -310,8 +310,8 @@ export default function StudyPage() {
           {cards.length > 0 && (
             <details className={BOX}>
               <summary className="text-sm text-white">All cards ({cards.length})</summary>
-              <p className="mt-2 text-xs text-zinc-400">A card you Save is never replaced when cards are remade.</p>
-              {cards.map((c) => (
+              <p className="mt-2 text-xs text-zinc-400">A card you Save is never replaced when cards are remade. A few worksheet questions stay hidden until a mock.</p>
+              {cards.filter((c) => !c.unseen).map((c) => (
                 <div key={c.id} className="mt-3 space-y-1">
                   <input aria-label="Question" className={INPUT} value={c.question} onChange={(e) => edit(c, { question: e.target.value })} />
                   <textarea aria-label="Key points" className={INPUT} rows={2} value={c.answer} onChange={(e) => edit(c, { answer: e.target.value })} />

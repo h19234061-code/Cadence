@@ -37,8 +37,14 @@ export function inText(question: string, text: string): boolean {
   return asked.filter((w) => have.has(w)).length >= asked.length * 0.8;
 }
 
-/** True when the card's source line is in the file, word for word (spacing and punctuation aside). */
+/**
+ * True when the card's source line is in the file (spacing and punctuation aside). Short formula
+ * lines count, and so do words a PDF split or joined, as long as enough letters match.
+ */
 export function hasSource(source: string | undefined, text: string): boolean {
   const line = words(source ?? "");
-  return line.length >= 3 && ` ${words(text).join(" ")} `.includes(` ${line.join(" ")} `);
+  const whole = line.join("");
+  const inOrder = ` ${words(text).join(" ")} `.includes(` ${line.join(" ")} `);
+  if (inOrder && (line.length >= 3 || (line.length === 2 && whole.length >= 8))) return true;
+  return whole.length >= 14 && words(text).join("").includes(whole);
 }

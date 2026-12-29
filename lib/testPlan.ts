@@ -14,6 +14,8 @@ export interface MockResult {
   score: number;
   total: number;
   byTopic: Array<{ name: string; score: number; total: number }>;
+  /** Cards you didn't fully get. */
+  missed?: string[];
 }
 
 /** A mark you got at school. `topicId` is "" for the whole test. */

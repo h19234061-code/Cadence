@@ -32,7 +32,8 @@ const names = (files: VaultFile[]) =>
   files.slice(0, 3).map((f) => f.title).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
 
 /** What each step holds today, counted the way the study screen picks it. */
-function details(session: Session, { plan, files, cards }: Loaded, savedPart: number): Record<Step, string> {
+function details(session: Session, { plan, files, cards: every }: Loaded, savedPart: number): Record<Step, string> {
+  const cards = every.filter((c) => !c.unseen);
   const where = sortFiles(files, plan);
   const marked = files.map((f) => withSheet(f, plan));
   const drill = session.final && EXAM_DRILL[session.kind ?? "general"];
@@ -170,7 +171,7 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
           .map((t) => ({
             id: t.id,
             name: t.name,
-            cards: cards.filter((c) => c.source_id && where.get(c.source_id) === t.id),
+            cards: cards.filter((c) => !c.unseen && c.source_id && where.get(c.source_id) === t.id),
             sheets: marked
               .filter((f) => where.get(f.id) === t.id && isWorksheet(f))
               .map((f) => ({ id: f.id, title: f.title, url: driveUrl(f.externalSourceId) })),

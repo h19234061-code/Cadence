@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { deleteCard } from "@/lib/cardStore";
 import type { StudyCard } from "@/lib/cards";
-import { cardsToCheck, mockDates, notReady, type ReadyState } from "@/lib/ready";
+import { cardsToCheck, mockDates, notReady, toRepair, type ReadyState } from "@/lib/ready";
 import type { MockResult } from "@/lib/testPlan";
 
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B] disabled:opacity-40";
@@ -96,11 +96,26 @@ export default function ReadyCheck({ uid, today, testDay, topics, mocks, state, 
       {error && <p role="alert" className="text-xs text-amber-200">{error}</p>}
       {rows.map((topic) => {
         const { left, next } = cardsToCheck(topic.id, topic.cards, state);
+        const missed = toRepair(topic, topic.cards, mocks, state);
         return (
           <details key={topic.id} className="space-y-2 border-t border-[#27272A] pt-2">
             <summary className="text-xs text-zinc-200">
               {topic.name}: {topic.why.length ? `Not ready (${topic.why.join(", ")})` : "Ready"}
             </summary>
+            {missed.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs text-amber-200">Repair: you lost marks on these. Reread the source, cover the answer, redo it on paper.</p>
+                {missed.map((c) => (
+                  <details key={c.id} className="text-xs text-zinc-300">
+                    <summary>{c.question}</summary>
+                    <p className="whitespace-pre-wrap">{c.answer}</p>
+                    {c.source && <p className="text-zinc-400">“{c.source}”</p>}
+                    {topic.files.filter((f) => f.id === c.source_id).map((f) => <FileName key={f.id} file={f} />)}
+                  </details>
+                ))}
+                <button className={BUTTON} onClick={() => onSave({ repaired: { [topic.id]: mocks.length } })}>I’ve redone these</button>
+              </div>
+            )}
             {left > 0 && next && (
               <div className="space-y-1">
                 <p className="text-xs text-zinc-400">Check against your file ({left} left). Is this card right?</p>

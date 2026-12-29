@@ -9,7 +9,7 @@ import { fetchMaterials } from "@/lib/materials";
 import { isStudyGuide } from "@/lib/classify";
 import { addCards, fetchCards, saveCard, swapCards } from "@/lib/cardStore";
 import { isUnchecked, planSwap } from "@/lib/remake";
-import { applyMark, beforeTest, cleanCards, DAILY_CARD_CALLS, takeCardCalls, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
+import { applyMark, beforeTest, cleanCards, plusDays, DAILY_CARD_CALLS, takeCardCalls, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import ExamTools from "@/app/study/ExamTools";
 import MockExam from "@/app/study/MockExam";
 import MissingFiles from "@/app/study/MissingFiles";
@@ -107,9 +107,18 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     const changed = plan.topics.flatMap((topic) => {
       const own = cards.filter((c) => c.source_id && where.get(c.source_id) === topic.id);
       const mark = planColour(plan, topic, own, today);
+      // Every fourth new worksheet question is kept for a mock, until the final days.
+      const release = today >= plusDays(testDay, -FINAL_DAYS);
+      const fresh = own
+        .filter((c) => c.unseen === undefined && !c.last && files.some((f) => f.id === c.source_id && isWorksheet(withSheet(f, plan))))
+        .map((c) => c.id)
+        .sort();
       return own.flatMap((c) => {
-        const next = beforeTest((c.mark ?? null) !== mark ? applyMark(c, mark, today) : c, today, testDay);
-        return next.mark !== c.mark || next.due !== c.due ? [next] : [];
+        let next = beforeTest((c.mark ?? null) !== mark ? applyMark(c, mark, today) : c, today, testDay);
+        const at = fresh.indexOf(c.id);
+        if (release && next.unseen) next = { ...next, unseen: false };
+        else if (!release && at >= 0) next = { ...next, unseen: at % 4 === 3 };
+        return next.mark !== c.mark || next.due !== c.due || next.unseen !== c.unseen ? [next] : [];
       });
     });
     if (changed.length === 0) return;
@@ -155,6 +164,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       wrong: { ...old.wrong, ...change.wrong },
       sheets: { ...old.sheets, ...change.sheets },
       drawn: { ...old.drawn, ...change.drawn },
+      repaired: { ...old.repaired, ...change.repaired },
     };
     void update({ ...planRef.current, ready }, { ready: change });
   };
@@ -441,6 +451,8 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const groups = [...plan.topics, { id: "", name: "Not in this test" }];
 
   const cardsIn = (topicId: string) => cards.filter((c) => c.source_id && where.get(c.source_id) === topicId);
+  /** Everything but the questions held back for a mock. */
+  const openIn = (topicId: string) => cardsIn(topicId).filter((c) => !c.unseen);
   const done = plan.done ?? {};
   const upcoming = nextSession(
     plan.topics.map((t) => ({ id: t.id, mark: planColour(plan, t, cardsIn(t.id), today) })),
@@ -493,10 +505,10 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         files={files
           .filter((f) => (active.final && EXAM_DRILL[active.kind ?? "general"] ? where.get(f.id) : where.get(f.id) === active.topicId))
           .map((f) => withSheet(f, plan))}
-        topicCards={cardsIn(active.topicId)}
+        topicCards={openIn(active.topicId)}
         // Cards you made by hand belong to no file, so they join mixed practice.
-        testCards={testCards}
-        reviewCards={plan.topics.filter((t) => t.id !== active.topicId && plan.done?.[t.id]).flatMap((t) => cardsIn(t.id))}
+        testCards={testCards.filter((c) => !c.unseen)}
+        reviewCards={plan.topics.filter((t) => t.id !== active.topicId && plan.done?.[t.id]).flatMap((t) => openIn(t.id))}
         onChanged={onChanged}
         onDeleted={onDeleted}
         onClose={() => {
@@ -567,6 +579,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
             topics={plan.topics.map((t) => ({ id: t.id, name: t.name, cards: cardsIn(t.id) }))}
             sheetIds={new Set(files.filter((f) => isWorksheet(withSheet(f, plan))).map((f) => f.id))}
             history={plan.mocks ?? []}
+            geminiKey={geminiKey}
             onResult={(result) => void addResult("mocks", result)}
             onChanged={onChanged}
           />
@@ -589,7 +602,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
             topics={plan.topics.map((t) => ({
               id: t.id,
               name: t.name,
-              cards: cardsIn(t.id),
+              cards: openIn(t.id),
               files: files
                 .filter((f) => where.get(f.id) === t.id)
                 .map((f) => ({

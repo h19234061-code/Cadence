@@ -21,7 +21,7 @@ export interface MockTopic {
 export function pickPaper(topics: MockTopic[], sheetIds: Set<string>, size = SIZE, random = Math.random) {
   const queues = topics.map((t) =>
     t.cards
-      .map((card) => ({ card, order: (sheetIds.has(card.source_id ?? "") ? 0 : 1) + random() }))
+      .map((card) => ({ card, order: (card.unseen ? -1 : sheetIds.has(card.source_id ?? "") ? 0 : 1) + random() }))
       .sort((a, b) => a.order - b.order)
       .map((x) => x.card)
   );
@@ -47,11 +47,12 @@ interface Props {
   topics: MockTopic[];
   sheetIds: Set<string>;
   history: MockResult[];
+  geminiKey?: string;
   onResult: (result: MockResult) => void;
   onChanged: (changed: StudyCard[]) => void;
 }
 
-export default function MockExam({ uid, storageKey, today, testDay, topics, sheetIds, history, onResult, onChanged }: Props) {
+export default function MockExam({ uid, storageKey, today, testDay, topics, sheetIds, history, geminiKey, onResult, onChanged }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => {
     try {
       return JSON.parse(window.localStorage.getItem(storageKey) ?? "null") as Draft | null;
@@ -62,6 +63,8 @@ export default function MockExam({ uid, storageKey, today, testDay, topics, shee
   const [grades, setGrades] = useState<Record<string, CardGrade>>({});
   const [left, setLeft] = useState(0);
   const [message, setMessage] = useState("");
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [marking, setMarking] = useState(false);
 
   const keep = (next: Draft | null) => {
     setDraft(next);
@@ -88,8 +91,39 @@ export default function MockExam({ uid, storageKey, today, testDay, topics, shee
   const start = () => {
     const ids = pickPaper(topics, sheetIds).map((c) => c.id);
     setGrades({});
+    setNotes({});
     setMessage("");
     keep({ ids, answers: ids.map(() => ""), end: Date.now() + ids.length * 90_000, finished: false });
+  };
+
+  /** Suggests a mark for each answer. You can change any of them before saving. */
+  const markWithAi = async () => {
+    if (!draft || !geminiKey) return;
+    setMarking(true);
+    setMessage("");
+    try {
+      for (const card of paper) {
+        const typed = draft.answers[draft.ids.indexOf(card.id)].trim();
+        if (!typed) {
+          setGrades((g) => ({ ...g, [card.id]: "MISSED" }));
+          continue;
+        }
+        const res = await fetch("/api/cards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
+          body: JSON.stringify({ action: "check", question: card.question, answer: card.answer, typed }),
+          signal: AbortSignal.timeout(65_000),
+        });
+        const data = (await res.json().catch(() => ({}))) as { grade?: CardGrade; feedback?: string; error?: string };
+        if (!res.ok || !data.grade || !(data.grade in POINTS)) throw new Error(data.error ?? "The AI didn't answer.");
+        const grade = data.grade;
+        setGrades((g) => ({ ...g, [card.id]: grade }));
+        setNotes((n) => ({ ...n, [card.id]: data.feedback ?? "" }));
+      }
+    } catch (err) {
+      setMessage(`${err instanceof Error ? err.message : "The AI didn't answer."} Mark the rest yourself.`);
+    }
+    setMarking(false);
   };
 
   const submit = () => {
@@ -101,7 +135,7 @@ export default function MockExam({ uid, storageKey, today, testDay, topics, shee
     const reviewed = paper.map((c) => reviewCard(c, grades[c.id], today, testDay));
     onChanged(reviewed);
     Promise.all(reviewed.map((c) => saveCard(uid, c))).catch(() => setMessage("Some marks couldn't be saved. Check your connection."));
-    onResult({ day: today, score, total: paper.length, byTopic });
+    onResult({ day: today, score, total: paper.length, byTopic, missed: paper.filter((c) => grades[c.id] !== "GOT").map((c) => c.id) });
     keep(null);
   };
 
@@ -149,6 +183,7 @@ export default function MockExam({ uid, storageKey, today, testDay, topics, shee
                 <>
                   <p className="whitespace-pre-wrap text-sm text-zinc-300">{card.answer}</p>
                   <p className="text-xs text-zinc-400">{card.source ? `In your file: “${card.source}”` : "Not checked against your file."}</p>
+                  {notes[card.id] && <p className="text-xs text-amber-200">AI: {notes[card.id]}</p>}
                   <div className="flex gap-2">
                     {(["GOT", "PARTLY", "MISSED"] as const).map((g) => (
                       <button
@@ -165,10 +200,15 @@ export default function MockExam({ uid, storageKey, today, testDay, topics, shee
               )}
             </div>
           ))}
+          {draft.finished && geminiKey && (
+            <button className={BUTTON} disabled={marking} onClick={() => void markWithAi()}>
+              {marking ? "Marking…" : "Suggest marks with AI"}
+            </button>
+          )}
           <div className="flex justify-between">
             <button className={BUTTON} onClick={() => keep(null)}>Throw away</button>
             {draft.finished ? (
-              <button className={BUTTON} disabled={paper.some((c) => !grades[c.id])} onClick={submit}>Save score</button>
+              <button className={BUTTON} disabled={marking || paper.some((c) => !grades[c.id])} onClick={submit}>Save score</button>
             ) : (
               <button className={BUTTON} onClick={() => keep({ ...draft, finished: true })}>Finish and mark</button>
             )}

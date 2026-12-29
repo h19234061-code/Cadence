@@ -14,6 +14,8 @@ export interface ReadyState {
   sheets?: Record<string, { score: number; outOf: number; day: string }>;
   /** The day you redrew a topic's diagrams. */
   drawn?: Record<string, string>;
+  /** How many mocks you'd sat when you last redid a topic's missed questions. */
+  repaired?: Record<string, number>;
 }
 
 /** Ten cards, or every card once two turn out wrong. */
@@ -51,6 +53,14 @@ export function mockDates(testDay: string, mocks: MockResult[]) {
   ];
 }
 
+/** What you lost marks on, when the latest mock left this topic under 85%. */
+export function toRepair(topic: { id: string; name: string }, cards: StudyCard[], mocks: MockResult[], state: ReadyState) {
+  const last = mocks[mocks.length - 1];
+  const result = last?.byTopic.find((t) => t.name === topic.name);
+  if (!result || result.score / result.total >= PASS || (state.repaired?.[topic.id] ?? 0) >= mocks.length) return [];
+  return cards.filter((c) => last.missed?.includes(c.id));
+}
+
 /** The original in Google Drive, for a file that came from Classroom. */
 export const driveUrl = (source: string | null | undefined) =>
   source?.startsWith("classroom-file:")
@@ -83,6 +93,16 @@ export function extraTask(
       how: "Open your test, then Mock exam. No notes. Write each answer, then mark yourself strictly and save the score.",
       minutes: 30,
     });
+  }
+  for (const t of topics) {
+    const missed = toRepair(t, t.cards, mocks, state);
+    if (missed.length > 0) {
+      jobs.push({
+        title: `Repair ${t.name}: ${missed.length} missed in your mock`,
+        how: "Open your test, then Ready check. Reread the source of each, cover the answer and redo it on paper.",
+        minutes: Math.min(20, missed.length * 3),
+      });
+    }
   }
   for (const t of topics) {
     const { left } = cardsToCheck(t.id, t.cards, state);

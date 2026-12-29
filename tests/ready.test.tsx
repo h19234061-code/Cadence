@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ReadyCheck from "@/app/study/ReadyCheck";
 import { reviewCard, type StudyCard } from "@/lib/cards";
-import { cardsToCheck, extraTask, mockDates, notReady } from "@/lib/ready";
+import { cardsToCheck, extraTask, mockDates, notReady, toRepair } from "@/lib/ready";
+import { hasSource } from "@/lib/makeCards";
 
 const remove = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/cardStore", () => ({ deleteCard: remove }));
@@ -58,4 +59,21 @@ it("deletes a wrong card only on the second tap", async () => {
   fireEvent.click(screen.getByText("Tap again to delete it"));
   await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith({ wrong: { t: 1 } }));
   expect(remove).toHaveBeenCalledWith("u", "a");
+});
+
+it("repairs what a weak mock showed, until you say it is redone", () => {
+  const mocks = [{ day: "2027-01-10", score: 0, total: 1, byTopic: [{ name: "Naming", score: 0, total: 1 }], missed: ["a"] }];
+  expect(toRepair(topic, [card("a"), card("b")], mocks, {}).map((c) => c.id)).toEqual(["a"]);
+  expect(toRepair(topic, [card("a")], mocks, { repaired: { t: 1 } })).toEqual([]);
+});
+
+it("accepts short formula lines and split PDF words, but not invented lines", () => {
+  expect(hasSource("Methane: CH4", "Methane : CH4")).toBe(true);
+  expect(hasSource("Alkanes are saturated hydrocarbons", "Alk anes are satur ated hydrocarbons.")).toBe(true);
+  expect(hasSource("Alkanes contain double bonds", "Alkanes are saturated hydrocarbons.")).toBe(false);
+  expect(hasSource("is a", "this is a test")).toBe(false);
+});
+
+it("releases a held question once a mock has shown it", () => {
+  expect(reviewCard({ ...card("a"), unseen: true }, "GOT", "2027-01-10").unseen).toBe(false);
 });
