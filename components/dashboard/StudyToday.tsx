@@ -9,6 +9,7 @@ import type { VaultFile } from "@/features/vault/types";
 import { type StudyCard } from "@/lib/cards";
 import { fetchCards } from "@/lib/cardStore";
 import type { DeadlineRecord } from "@/lib/firestore";
+import { driveUrl, extraTask } from "@/lib/ready";
 import { fetchMaterials } from "@/lib/materials";
 import { isWorksheet, nextSession, readingNotes, type Session, type Step } from "@/lib/session";
 import { useKind } from "@/lib/studyStyle";
@@ -158,6 +159,27 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
       );
     const studied = !resume && Object.values(done).includes(today);
     const noCards = !session?.final && !cards.some((c) => c.source_id && where.get(c.source_id) === session?.topicId);
+    // Only topics you've started (all of them in the final days), today's first.
+    const marked = files.map((f) => withSheet(f, plan));
+    const task =
+      session &&
+      extraTask(
+        plan.topics
+          .filter((t) => t.id === session.topicId || session.final || done[t.id])
+          .sort((a, b) => Number(b.id === session.topicId) - Number(a.id === session.topicId))
+          .map((t) => ({
+            id: t.id,
+            name: t.name,
+            cards: cards.filter((c) => c.source_id && where.get(c.source_id) === t.id),
+            sheets: marked
+              .filter((f) => where.get(f.id) === t.id && isWorksheet(f))
+              .map((f) => ({ id: f.id, title: f.title, url: driveUrl(f.externalSourceId) })),
+          })),
+        plan.mocks ?? [],
+        plan.ready ?? {},
+        today,
+        test.due_date
+      );
     const what = session && details(session, data, savedNumber(`cadence_read_${sessionKey}_${session.topicId}`));
     body = !session || !what ? (
       <>
@@ -186,6 +208,17 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
         <Link href="/study?start=1" className="block rounded-lg bg-white px-4 py-2 text-center text-sm font-medium text-black">
           {resume ? "Continue session" : studied ? "Do another session" : "Start session"}
         </Link>
+        {task && (
+          <div className="space-y-1 border-t border-[#27272A] pt-3">
+            <p className="break-words text-sm text-white">Then: {task.title} (about {task.minutes} min)</p>
+            <p className="text-xs text-zinc-400">{task.how}</p>
+            <p className="flex gap-3 text-xs text-zinc-200">
+              <Link href="/study" className="underline">Open your test</Link>
+              {task.url && <a href={task.url} target="_blank" rel="noreferrer" className="underline">Open the worksheet</a>}
+            </p>
+            {task.more > 0 && <p className="text-xs text-zinc-400">{task.more} more after this.</p>}
+          </div>
+        )}
       </>
     );
   }

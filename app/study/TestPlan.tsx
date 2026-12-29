@@ -14,7 +14,7 @@ import ExamTools from "@/app/study/ExamTools";
 import MockExam from "@/app/study/MockExam";
 import MissingFiles from "@/app/study/MissingFiles";
 import ReadyCheck from "@/app/study/ReadyCheck";
-import type { ReadyState } from "@/lib/ready";
+import { driveUrl, type ReadyState } from "@/lib/ready";
 import Session, { readSession } from "@/app/study/Session";
 import { setStyle, useKind } from "@/lib/studyStyle";
 import { EXAM_DRILL, GUIDES, type Kind } from "@/lib/subjects";
@@ -596,9 +596,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
                   id: f.id,
                   title: f.title,
                   worksheet: isSheet(f),
-                  url: f.externalSourceId?.startsWith("classroom-file:")
-                    ? `https://drive.google.com/file/d/${encodeURIComponent(f.externalSourceId.slice("classroom-file:".length))}/view`
-                    : undefined,
+                  url: driveUrl(f.externalSourceId),
                 })),
             }))}
             mocks={plan.mocks ?? []}

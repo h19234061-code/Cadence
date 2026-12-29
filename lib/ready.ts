@@ -50,3 +50,64 @@ export function mockDates(testDay: string, mocks: MockResult[]) {
     { day: second, done: mocks.some((m) => m.day >= plusDays(testDay, -7)) },
   ];
 }
+
+/** The original in Google Drive, for a file that came from Classroom. */
+export const driveUrl = (source: string | null | undefined) =>
+  source?.startsWith("classroom-file:")
+    ? `https://drive.google.com/file/d/${encodeURIComponent(source.slice("classroom-file:".length))}/view`
+    : undefined;
+
+export interface Task {
+  title: string;
+  how: string;
+  minutes: number;
+  url?: string;
+  /** Other Ready check jobs waiting behind this one. */
+  more: number;
+}
+
+/** The one extra job for today: a due mock first, then the earliest topic in `topics` with something left. */
+export function extraTask(
+  topics: Array<{ name: string; id: string; cards: StudyCard[]; sheets: Array<{ id: string; title: string; url?: string }> }>,
+  mocks: MockResult[],
+  state: ReadyState,
+  today: string,
+  testDay: string
+): Task | null {
+  const jobs: Array<Omit<Task, "more">> = [];
+  // Only the latest mock that has come due: a missed first one isn't owed twice.
+  const mock = mockDates(testDay, mocks).filter((m) => m.day <= today).pop();
+  if (mock && !mock.done && today < testDay && topics.some((t) => t.cards.length > 0)) {
+    jobs.push({
+      title: "Sit a timed mock exam",
+      how: "Open your test, then Mock exam. No notes. Write each answer, then mark yourself strictly and save the score.",
+      minutes: 30,
+    });
+  }
+  for (const t of topics) {
+    const { left } = cardsToCheck(t.id, t.cards, state);
+    if (left > 0) {
+      jobs.push({
+        title: `Check ${left} ${t.name} cards`,
+        how: "Open your test, then Ready check. Compare each card with your file and tap Right or Wrong.",
+        minutes: Math.max(2, Math.min(15, left)),
+      });
+    }
+    for (const sheet of t.sheets.filter((s) => !state.sheets?.[s.id])) {
+      jobs.push({
+        title: `Solve on paper: ${sheet.title}`,
+        how: "Start from a blank copy with the answers hidden. Mark it strictly, then enter your mark in Ready check.",
+        minutes: 20,
+        url: sheet.url,
+      });
+    }
+    if (!state.drawn?.[t.id]) {
+      jobs.push({
+        title: `Redraw the ${t.name} diagrams`,
+        how: "Draw them from memory, compare with your slides, then tap Done in Ready check (also if there are none).",
+        minutes: 10,
+      });
+    }
+  }
+  return jobs.length ? { ...jobs[0], more: jobs.length - 1 } : null;
+}

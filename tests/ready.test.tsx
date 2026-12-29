@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ReadyCheck from "@/app/study/ReadyCheck";
 import { reviewCard, type StudyCard } from "@/lib/cards";
-import { cardsToCheck, mockDates, notReady } from "@/lib/ready";
+import { cardsToCheck, extraTask, mockDates, notReady } from "@/lib/ready";
 
 const remove = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/cardStore", () => ({ deleteCard: remove }));
@@ -33,6 +33,18 @@ describe("ready rules", () => {
     const twice = reviewCard(reviewCard(card("a"), "MISSED", "2027-01-01"), "MISSED", "2027-01-02");
     expect(twice.misses).toBe(2);
   });
+});
+
+it("gives one extra job at a time: a due mock, then cards, worksheets and diagrams", () => {
+  const topics = [{ ...topic, cards: [card("a")], sheets: [{ id: "w", title: "Sheet 1" }] }];
+  const next = (today: string, state = {}, mocks: Parameters<typeof extraTask>[1] = []) =>
+    extraTask(topics, mocks, state, today, "2027-01-21");
+  expect(next("2027-01-02")).toMatchObject({ title: "Check 1 Naming cards", more: 2 });
+  expect(next("2027-01-02", { right: { a: true } })?.title).toBe("Solve on paper: Sheet 1");
+  expect(next("2027-01-10")?.title).toBe("Sit a timed mock exam");
+  // The first mock was missed: after the second is done, nothing is owed.
+  const late = [{ day: "2027-01-17", score: 1, total: 1, byTopic: [] }];
+  expect(next("2027-01-18", {}, late)?.title).toBe("Check 1 Naming cards");
 });
 
 it("deletes a wrong card only on the second tap", async () => {
