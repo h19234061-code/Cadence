@@ -12,6 +12,7 @@ import { isUnchecked, planSwap } from "@/lib/remake";
 import { applyMark, beforeTest, cleanCards, plusDays, DAILY_CARD_CALLS, takeCardCalls, type CardContent, type StudyCard, type TopicMark } from "@/lib/cards";
 import ExamTools from "@/app/study/ExamTools";
 import MockExam from "@/app/study/MockExam";
+import { useMissing } from "@/lib/missingFiles";
 import MissingFiles from "@/app/study/MissingFiles";
 import ReadyCheck from "@/app/study/ReadyCheck";
 import { driveUrl, type ReadyState } from "@/lib/ready";
@@ -22,7 +23,7 @@ import { FINAL_DAYS, isWorksheet, nextSession, type Session as Planned } from "@
 import { cardStart, hasSource, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
 import { onceAcrossTabs } from "@/lib/lock";
 import { AI_BATCH, readWithAi } from "@/lib/sortWithAi";
-import { planColour, fetchPlan, needsCheck, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, verdictVersion, withSheet, type TestPlan as Plan } from "@/lib/testPlan";
+import { planColour, fetchPlan, needsCheck, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, verdictVersion, withMaterial, withSheet, type TestPlan as Plan } from "@/lib/testPlan";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
@@ -62,9 +63,11 @@ interface Props {
   onAdded: (added: StudyCard[]) => void;
   onChanged: (changed: StudyCard[]) => void;
   onDeleted: (id: string) => void;
+  /** True while a study session is on screen. */
+  onStudying?: (studying: boolean) => void;
 }
 
-export default function TestPlan({ uid, testId, testDay, nearest = true, courseId, courseName = "", today, geminiKey, cards, onAdded, onChanged, onDeleted }: Props) {
+export default function TestPlan({ uid, testId, testDay, nearest = true, courseId, courseName = "", today, geminiKey, cards, onAdded, onChanged, onDeleted, onStudying }: Props) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [savedSources, setSavedSources] = useState<Set<string>>(new Set());
@@ -88,6 +91,13 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       return false;
     }
   });
+  const record = useMissing(uid, courseId);
+  const missing = record?.items.filter((i) => !record.hidden.includes(i.id) && !savedSources.has(`classroom-file:${i.id}`)).length ?? 0;
+  const studying = active !== null;
+  useEffect(() => {
+    onStudying?.(studying);
+    return () => onStudying?.(false);
+  }, [studying, onStudying]);
   const planRef = useRef<Plan>({ topics: [], placed: {}, carded: {} });
   const cardsRef = useRef(cards);
   const stopped = useRef(false);
@@ -124,7 +134,9 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       return own.flatMap((c) => {
         let next = beforeTest((c.mark ?? null) !== mark ? applyMark(c, mark, today) : c, today, testDay);
         const at = fresh.indexOf(c.id);
-        if (release && next.unseen) next = { ...next, unseen: false };
+        // Also shown again: cards of a file that turned out to be notes, not a worksheet.
+        const notes = files.some((f) => f.id === c.source_id && !isWorksheet(withSheet(f, plan)));
+        if (next.unseen && (release || notes)) next = { ...next, unseen: false };
         else if (!release && at >= 0) next = { ...next, unseen: at % 4 === 3 };
         return next.mark !== c.mark || next.due !== c.due || next.unseen !== c.unseen ? [next] : [];
       });
@@ -318,7 +330,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         window.history.replaceState(null, "", window.location.pathname);
         const own = sortFiles(list, planRef.current);
         const first = nextSession(
-          planRef.current.topics.map((t) => ({ id: t.id, mark: planColour(planRef.current, t, cardsRef.current.filter((c) => c.source_id && own.get(c.source_id) === t.id), today) })),
+          withMaterial(planRef.current.topics, own).map((t) => ({ id: t.id, mark: planColour(planRef.current, t, cardsRef.current.filter((c) => c.source_id && own.get(c.source_id) === t.id), today) })),
           planRef.current.done ?? {},
           today,
           testDay,
@@ -363,7 +375,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       if (todo.length > 0 && !geminiKey) return setStatus("Add your Gemini key on the tutor page to make cards.");
       // The topic you're about to study goes first.
       const first = nextSession(
-        planRef.current.topics.map((t) => ({ id: t.id, mark: null })),
+        withMaterial(planRef.current.topics, where).map((t) => ({ id: t.id, mark: null })),
         planRef.current.done ?? {},
         today,
         testDay
@@ -375,13 +387,28 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
             ? `Card making has used today's ${DAILY_CARD_CALLS} AI requests. It carries on tomorrow when you open this test.`
             : "The rest of today's AI requests are kept for your nearest test."
         );
+      // One file the AI can't handle mustn't stop the others. A limit, a bad key or two failures in a row do.
+      const failed: string[] = [];
+      let inRow = 0;
+      const attempt = async (title: string, job: () => Promise<unknown>) => {
+        try {
+          await job();
+          inRow = 0;
+        } catch (err) {
+          inRow += 1;
+          if (inRow >= 2 || (err instanceof Error && /limit|key/i.test(err.message))) throw err;
+          failed.push(title);
+        }
+      };
+      const finish = () =>
+        setStatus(failed.length ? `No cards could be made from: ${failed.join("; ")}. Tap Continue to try again.` : "");
       for (const [i, { file, from }] of todo.entries()) {
         if (!alive || stopped.current) return setStatus("");
         if (!takeCardCalls(today, partsLeft(file.text.length, from), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) {
           return limitReached();
         }
         setStatus(`Making cards ${i + 1} of ${todo.length}: ${file.title}`);
-        await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
+        await attempt(file.title, () => onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
           // Another tab may have finished this file since the list was made.
           const latest = (await fetchPlan(uid, testId))?.carded[file.id];
           if (latest === file.contentHash) return;
@@ -399,7 +426,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
               planRef.current = { ...planRef.current, carded: { ...planRef.current.carded, [file.id]: progress } };
             }
           );
-        });
+        }));
         if (!alive) return;
       }
 
@@ -414,18 +441,18 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
           if (!alive || stopped.current) return setStatus("");
           if (!takeCardCalls(today, partsLeft(file.text.length, 0), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) return limitReached();
           setStatus(`Remaking unchecked cards ${i + 1} of ${redo.length}: ${file.title}`);
-          await onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
+          await attempt(file.title, () => onceAcrossTabs(`cadence-cards-${file.id}`, async () => {
             const { result, rejected } = await remakeFile(file, isUnchecked, () => alive && !stopped.current);
             const before = planRef.current.remake ?? asked;
             await saveRemake({
               rejected: before.rejected + rejected,
               skipped: result === "kept" ? [...before.skipped, file.id] : before.skipped,
             });
-          });
+          }));
           if (!alive) return;
         }
       }
-      setStatus("");
+      finish();
     };
     work()
       .catch((err: unknown) => {
@@ -455,7 +482,16 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     setRun((n) => n + 1);
   };
 
-  if (!plan) return <p role="status" className="text-sm text-zinc-400">{status}</p>;
+  if (!plan) {
+    return (
+      <div className="space-y-2">
+        <p role="status" className="text-sm text-zinc-400">{status}</p>
+        {status.endsWith("still work.") && (
+          <button className={BUTTON} onClick={() => { setStatus("Loading your topics…"); setRun((n) => n + 1); }}>Try again</button>
+        )}
+      </div>
+    );
+  }
 
   const groups = [...plan.topics, { id: "", name: "Needs a topic: check these" }];
 
@@ -463,8 +499,9 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   /** Everything but the questions held back for a mock. */
   const openIn = (topicId: string) => cardsIn(topicId).filter((c) => !c.unseen);
   const done = plan.done ?? {};
+  const empty = plan.topics.filter((t) => !files.some((f) => where.get(f.id) === t.id));
   const upcoming = nextSession(
-    plan.topics.map((t) => ({ id: t.id, mark: planColour(plan, t, cardsIn(t.id), today) })),
+    withMaterial(plan.topics, where).map((t) => ({ id: t.id, mark: planColour(plan, t, cardsIn(t.id), today) })),
     done,
     today,
     testDay,
@@ -545,6 +582,9 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
           <p className="text-xs text-zinc-400">
             {upcoming.final ? "Final days: weak topics and timed mixed practice." : `${notStarted} topics not started yet.`}
           </p>
+          {empty.length > 0 && (
+            <p className="text-xs text-amber-200">No files yet for: {empty.map((t) => t.name).join("; ")}. Check Files and topics.</p>
+          )}
           <button className={`${BUTTON} w-full`} onClick={() => setActive(upcoming)}>
             {studiedToday ? "Do another session" : "Start session"} ({upcoming.steps.reduce((sum, s) => sum + s.minutes, 0)} min)
           </button>
@@ -553,12 +593,17 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       {status && (
         <div role="status" className="flex items-center gap-2 text-xs text-amber-200">
           <span className="flex-1">{status}</span>
-          <button className={BUTTON} onClick={() => { stopped.current = true; }}>Stop</button>
-          <button className={BUTTON} onClick={() => setRun((n) => n + 1)}>Continue</button>
+          {working ? (
+            <button className={BUTTON} onClick={() => { stopped.current = true; }}>Stop</button>
+          ) : (
+            <button className={BUTTON} onClick={() => setRun((n) => n + 1)}>Continue</button>
+          )}
         </div>
       )}
       <details className="space-y-3">
-        <summary className="text-sm text-zinc-300">Files and topics</summary>
+        <summary className="text-sm text-zinc-300">
+          Files and topics{missing > 0 ? ` (${missing} missing)` : ""}
+        </summary>
       <MissingFiles
         uid={uid}
         courseId={courseId}
@@ -814,7 +859,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       )}
       {stale.length > 0 && (
         <p className="text-xs text-amber-200">
-          Changed since their cards were made: {stale.map((f) => f.title).join("; ")}. Open the topic and tap Remake cards.
+          Changed since their cards were made: {stale.map((f) => f.title).join("; ")}. Open Files and topics and tap Remake cards.
         </p>
       )}
       </details>

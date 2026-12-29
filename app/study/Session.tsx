@@ -277,7 +277,9 @@ export default function Session({ storageKey, uid, today, testDay, session, topi
             )}
           </>
         ) : (
-          <p className="text-sm text-zinc-300">No cards left here.</p>
+          <p className="text-sm text-zinc-300">
+            {pool.length ? "No cards left here." : "No cards for this yet. Tap Next step; they’re made while this test is open."}
+          </p>
         ))}
 
       {step === "practice" &&

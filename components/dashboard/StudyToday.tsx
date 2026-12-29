@@ -15,7 +15,7 @@ import { isWorksheet, nextSession, readingNotes, type Session, type Step } from 
 import { useKind } from "@/lib/studyStyle";
 import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
 import { reminderFile } from "@/lib/reminder";
-import { fetchPlan, planColour, sortFiles, topicsForTest, upcomingTests, withSheet, type TestPlan } from "@/lib/testPlan";
+import { fetchPlan, planColour, sortFiles, topicsForTest, upcomingTests, withMaterial, withSheet, type TestPlan } from "@/lib/testPlan";
 
 const HOW: Record<Step, [string, string]> = {
   lesson: ["Read your notes", "Read one part at a time."],
@@ -148,7 +148,7 @@ export function StudyToday({ uid, today, deadlines, lastSynced, courses = [] }: 
     const session =
       resume ??
       nextSession(
-        plan.topics.map((t) => ({
+        withMaterial(plan.topics, where).map((t) => ({
           id: t.id,
           mark: planColour(plan, t, cards.filter((c) => c.source_id && where.get(c.source_id) === t.id), today),
         })),

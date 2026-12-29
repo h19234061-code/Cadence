@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { titleSheet } from "@/lib/session";
-import { needsCheck, sortFiles, verdictVersion, withSheet, type TestPlan } from "@/lib/testPlan";
+import { needsCheck, sortFiles, verdictVersion, withMaterial, withSheet, type TestPlan } from "@/lib/testPlan";
 
 const topics = [
   { id: "t0", name: "Topic 2: Naming Compounds" },
@@ -32,5 +32,9 @@ describe("sorting files", () => {
   it("asks once more about old rejections only", () => {
     expect(needsCheck(file("x"), rejected())).toBe(true);
     expect(needsCheck(file("x"), rejected(true))).toBe(false);
+  });
+  it("skips topics with no files when choosing what to study", () => {
+    expect(withMaterial(topics, new Map([["f", "t1"]])).map((t) => t.id)).toEqual(["t1"]);
+    expect(withMaterial(topics, new Map()).length).toBe(2);
   });
 });

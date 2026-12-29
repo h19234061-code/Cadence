@@ -45,6 +45,10 @@ export default function StudyPage() {
   const [shown, setShown] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
+  const [studying, setStudying] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [loadedAll, setLoadedAll] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
   const today = useTodayIsoDate();
   const card = queue[0];
@@ -55,9 +59,15 @@ export default function StudyPage() {
       .then((s) => {
         setCourses(s.courses);
         setDeadlines(s.deadlines);
+        setLoadedAll(true);
+        setFailed(false);
+        setMessage("");
       })
-      .catch(() => setMessage("Couldn't load your classes."));
-  }, [user]);
+      .catch(() => {
+        setFailed(true);
+        setMessage("Couldn't load your classes. Check your connection.");
+      });
+  }, [user, attempt]);
 
   const tests = today ? upcomingTests(deadlines, today) : [];
   const test = picked === "" ? undefined : (tests.find((t) => t.id === picked) ?? tests[0]);
@@ -74,12 +84,17 @@ export default function StudyPage() {
         setCards(saved);
         setMaterials(list);
         setCardsFor(testCourse);
+        setFailed(false);
+        setMessage("");
       })
-      .catch(() => setMessage("Couldn't load your cards."));
+      .catch(() => {
+        setFailed(true);
+        setMessage("Couldn't load your cards. Check your connection.");
+      });
     return () => {
       alive = false;
     };
-  }, [user, testCourse, testId]);
+  }, [user, testCourse, testId, attempt]);
 
   const chooseClass = async (id: string) => {
     setPicked("");
@@ -179,6 +194,7 @@ export default function StudyPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4 p-4">
       <h1 className="text-xl font-semibold text-white">Study</h1>
+      {!studying && (
       <select aria-label="Class" className={INPUT} value={test ? `test:${test.id}` : courseId}
         disabled={busy}
         onChange={(e) => {
@@ -202,8 +218,18 @@ export default function StudyPage() {
           ))}
         </optgroup>
       </select>
+      )}
       {message && <p role="status" className="text-sm text-amber-200">{message}</p>}
       {busy && <p className="text-xs text-zinc-400">Working…</p>}
+      {failed && <button className={BUTTON} onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Try again</button>}
+      {!failed && !card && (!loadedAll || (test && cardsFor !== test.course_id)) && (
+        <p className="text-sm text-zinc-400">Loading your test…</p>
+      )}
+      {loadedAll && tests.length === 0 && !courseId && (
+        <p className="text-sm text-zinc-400">
+          No test with a date is coming up. <Link href="/" className="underline">Sync or add one</Link>, or choose a class.
+        </p>
+      )}
 
       {card ? (
         <div className={`${BOX} space-y-3`}>
@@ -270,8 +296,11 @@ export default function StudyPage() {
               onAdded={(added) => setCards((list) => [...list.filter((c) => !added.some((n) => n.id === c.id)), ...added])}
               onChanged={(changed) => setCards((list) => list.map((c) => changed.find((n) => n.id === c.id) ?? c))}
               onDeleted={(id) => setCards((list) => list.filter((c) => c.id !== id))}
+              onStudying={setStudying}
             />
           )}
+          {!studying && (
+          <>
           <button className={`${BUTTON} w-full`} disabled={busy || due.length === 0} onClick={() => { clearAnswer(); setQueue(due); }}>
             {due.length ? `Quick review (${due.length} due cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
           </button>
@@ -333,6 +362,8 @@ export default function StudyPage() {
             </details>
           )}
           </details>
+          </>
+          )}
         </>
       ) : null}
     </div>

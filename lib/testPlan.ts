@@ -100,6 +100,13 @@ export function sortFiles(files: Array<{ id: string; title: string; text: string
   );
 }
 
+/** Topics that have files. A session on an empty topic would have nothing in it. All of them when none has. */
+export function withMaterial(topics: TestPlan["topics"], where: Map<string, string>): TestPlan["topics"] {
+  const used = new Set(where.values());
+  const some = topics.filter((t) => used.has(t.id));
+  return some.length > 0 ? some : topics;
+}
+
 function planDoc(uid: string, deadlineId: string) {
   if (!db) throw new Error("Cloud Firestore is not configured.");
   return doc(db, "users", uid, "test_plans", deadlineId);

@@ -90,7 +90,7 @@ export function extraTask(
   if (mock && !mock.done && today < testDay && topics.some((t) => t.cards.length > 0)) {
     jobs.push({
       title: "Sit a timed mock exam",
-      how: "Open your test, then Mock exam. No notes. Write each answer, then mark yourself strictly and save the score.",
+      how: "Open your test, then Test tools, then Mock exam. No notes. Write each answer, then mark yourself strictly and save the score.",
       minutes: 30,
     });
   }
@@ -99,7 +99,7 @@ export function extraTask(
     if (missed.length > 0) {
       jobs.push({
         title: `Repair ${t.name}: ${missed.length} missed in your mock`,
-        how: "Open your test, then Ready check. Reread the source of each, cover the answer and redo it on paper.",
+        how: "Open your test, then Test tools, then Ready check. Reread the source of each, cover the answer and redo it on paper.",
         minutes: Math.min(20, missed.length * 3),
       });
     }
@@ -109,14 +109,14 @@ export function extraTask(
     if (left > 0) {
       jobs.push({
         title: `Check ${left} ${t.name} cards`,
-        how: "Open your test, then Ready check. Compare each card with your file and tap Right or Wrong.",
+        how: "Open your test, then Test tools, then Ready check. Compare each card with your file and tap Right or Wrong.",
         minutes: Math.max(2, Math.min(15, left)),
       });
     }
     for (const sheet of t.sheets.filter((s) => !state.sheets?.[s.id])) {
       jobs.push({
         title: `Solve on paper: ${sheet.title}`,
-        how: "Start from a blank copy with the answers hidden. Mark it strictly, then enter your mark in Ready check.",
+        how: "Start from a blank copy with the answers hidden. Mark it strictly, then enter your mark under Test tools, Ready check.",
         minutes: 20,
         url: sheet.url,
       });
@@ -124,7 +124,7 @@ export function extraTask(
     if (!state.drawn?.[t.id]) {
       jobs.push({
         title: `Redraw the ${t.name} diagrams`,
-        how: "Draw them from memory, compare with your slides, then tap Done in Ready check (also if there are none).",
+        how: "Draw them from memory, compare with your slides, then tap Done under Test tools, Ready check (also if there are none).",
         minutes: 10,
       });
     }

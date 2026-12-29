@@ -688,7 +688,7 @@ async function checkClassFiles(params: {
     stoppedEarly === null ? "" : ` Some class files didn't finish, so tap Sync again.${stoppedEarly}`,
     aiOff ? " The AI wasn't available, so tap Sync again later." : "",
     blocked ? " Google Drive blocked some files: tap Sync and allow Drive access." : "",
-    unread > 0 ? ` ${unread} ${unread === 1 ? "item" : "items"} couldn't be read (see Missing files on your test screen).` : "",
+    unread > 0 ? ` ${unread} ${unread === 1 ? "item" : "items"} couldn't be read (see Files and topics on your test screen).` : "",
   ].join("");
   return problems || " Class files are ready.";
 }
