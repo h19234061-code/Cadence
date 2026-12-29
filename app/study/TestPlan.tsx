@@ -22,7 +22,7 @@ import { FINAL_DAYS, isWorksheet, nextSession, type Session as Planned } from "@
 import { cardStart, hasSource, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
 import { onceAcrossTabs } from "@/lib/lock";
 import { AI_BATCH, readWithAi } from "@/lib/sortWithAi";
-import { planColour, fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, verdictVersion, withSheet, type TestPlan as Plan } from "@/lib/testPlan";
+import { planColour, fetchPlan, needsCheck, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, verdictVersion, withSheet, type TestPlan as Plan } from "@/lib/testPlan";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
@@ -80,6 +80,14 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const sessionKey = `cadence_session_${uid}_${testId}`;
   const kind = useKind(uid, courseId, courseName);
   const [active, setActive] = useState<Planned | null>(() => readSession(sessionKey, today)?.session ?? null);
+  // A mock exam in progress when you open the screen must stay in view.
+  const [inMock] = useState(() => {
+    try {
+      return Boolean(window.localStorage.getItem(`cadence_mock_${uid}_${testId}`));
+    } catch {
+      return false;
+    }
+  });
   const planRef = useRef<Plan>({ topics: [], placed: {}, carded: {} });
   const cardsRef = useRef(cards);
   const stopped = useRef(false);
@@ -323,17 +331,18 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
 
       // The AI reads every file once: worksheet or notes, and which topic.
       const { topics } = planRef.current;
-      const unread = list.filter((f) => planRef.current.ai?.[f.id]?.v !== verdictVersion(f, topics));
+      const unread = list.filter((f) => needsCheck(f, planRef.current));
+      const scope = materials.filter((m) => m.deadline_ids.includes(testId) && isStudyGuide(m.name)).map((m) => m.text).join("\n");
       if (geminiKey && topics.length > 0) {
         for (let start = 0; start < unread.length; start += AI_BATCH) {
           if (stopped.current || !takeCardCalls(today, 1, nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) break;
           setStatus(`Checking files ${start + 1} to ${Math.min(start + AI_BATCH, unread.length)} of ${unread.length}…`);
           const batch = unread.slice(start, start + AI_BATCH);
           try {
-            const found = await readWithAi(geminiKey, topics, batch);
+            const found = await readWithAi(geminiKey, topics, batch, scope);
             if (!alive) return;
             const ai = Object.fromEntries(
-              batch.flatMap((f) => (found[f.id] ? [[f.id, { ...found[f.id], v: verdictVersion(f, topics) }]] : []))
+              batch.flatMap((f) => (found[f.id] ? [[f.id, { ...found[f.id], v: verdictVersion(f, topics), guided: true }]] : []))
             );
             await update({ ...planRef.current, ai: { ...planRef.current.ai, ...ai } }, { ai });
           } catch {
@@ -448,7 +457,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
 
   if (!plan) return <p role="status" className="text-sm text-zinc-400">{status}</p>;
 
-  const groups = [...plan.topics, { id: "", name: "Not in this test" }];
+  const groups = [...plan.topics, { id: "", name: "Needs a topic: check these" }];
 
   const cardsIn = (topicId: string) => cards.filter((c) => c.source_id && where.get(c.source_id) === topicId);
   /** Everything but the questions held back for a mock. */
@@ -467,7 +476,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const notStarted = plan.topics.filter((t) => !done[t.id]).length;
 
   const isSheet = (f: VaultFile) => isWorksheet(withSheet(f, plan));
-  const waiting = files.filter((f) => plan.ai?.[f.id]?.v !== verdictVersion(f, plan.topics)).length;
+  const waiting = files.filter((f) => needsCheck(f, plan)).length;
 
   // The saved list is yours, so a guide the teacher updated only offers its new topics.
   const have = new Set(plan.topics.map((t) => t.name.toLowerCase()));
@@ -527,6 +536,29 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
 
   return (
     <div className="space-y-3">
+      {upcoming && (
+        <div className={BOX}>
+          <p className="text-sm text-white">
+            {studiedToday ? "Done for today. Next up: " : "Do this now: "}
+            {nameOf(upcoming.topicId)}
+          </p>
+          <p className="text-xs text-zinc-400">
+            {upcoming.final ? "Final days: weak topics and timed mixed practice." : `${notStarted} topics not started yet.`}
+          </p>
+          <button className={`${BUTTON} w-full`} onClick={() => setActive(upcoming)}>
+            {studiedToday ? "Do another session" : "Start session"} ({upcoming.steps.reduce((sum, s) => sum + s.minutes, 0)} min)
+          </button>
+        </div>
+      )}
+      {status && (
+        <div role="status" className="flex items-center gap-2 text-xs text-amber-200">
+          <span className="flex-1">{status}</span>
+          <button className={BUTTON} onClick={() => { stopped.current = true; }}>Stop</button>
+          <button className={BUTTON} onClick={() => setRun((n) => n + 1)}>Continue</button>
+        </div>
+      )}
+      <details className="space-y-3">
+        <summary className="text-sm text-zinc-300">Files and topics</summary>
       <MissingFiles
         uid={uid}
         courseId={courseId}
@@ -549,136 +581,6 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
           >
             Add them
           </button>
-        </div>
-      )}
-      <label className="flex items-center gap-2 text-xs text-zinc-400">
-        How you study this class
-        <select
-          aria-label="Study style"
-          className="min-w-0 flex-1 rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-zinc-200"
-          value={kind}
-          onChange={(e) => setStyle(uid, courseId, e.target.value as Kind)}
-        >
-          {Object.entries(GUIDES).map(([id, g]) => (
-            <option key={id} value={id}>{g.label}</option>
-          ))}
-        </select>
-      </label>
-      {perDay > 1 && (
-        <p className="text-xs text-amber-200">
-          {unstudied} topics not studied yet. Do {perDay} sessions a day to cover them before the last {FINAL_DAYS} days.
-        </p>
-      )}
-      {plan.topics.length > 0 && (
-        <>
-          <MockExam
-            uid={uid}
-            storageKey={`cadence_mock_${uid}_${testId}`}
-            today={today}
-            testDay={testDay}
-            topics={plan.topics.map((t) => ({ id: t.id, name: t.name, cards: cardsIn(t.id) }))}
-            sheetIds={new Set(files.filter((f) => isWorksheet(withSheet(f, plan))).map((f) => f.id))}
-            history={plan.mocks ?? []}
-            geminiKey={geminiKey}
-            onResult={(result) => void addResult("mocks", result)}
-            onChanged={onChanged}
-          />
-          <ExamTools
-            today={today}
-            guide={guideText}
-            topics={plan.topics.map((t) => ({
-              id: t.id,
-              name: t.name,
-              cards: cardsIn(t.id),
-              texts: files.filter((f) => where.get(f.id) === t.id).map((f) => f.text),
-            }))}
-            marks={plan.marks ?? []}
-            onMark={(mark) => void addResult("marks", mark)}
-          />
-          <ReadyCheck
-            uid={uid}
-            today={today}
-            testDay={testDay}
-            topics={plan.topics.map((t) => ({
-              id: t.id,
-              name: t.name,
-              cards: openIn(t.id),
-              files: files
-                .filter((f) => where.get(f.id) === t.id)
-                .map((f) => ({
-                  id: f.id,
-                  title: f.title,
-                  worksheet: isSheet(f),
-                  url: driveUrl(f.externalSourceId),
-                })),
-            }))}
-            mocks={plan.mocks ?? []}
-            state={plan.ready ?? {}}
-            onSave={saveReady}
-            onAsked={(card) => {
-              const asked = { ...card, misses: 0 };
-              onChanged([asked]);
-              saveCard(uid, asked).catch(() => setStatus("That couldn't be saved. Check your connection."));
-            }}
-            onDeleted={onDeleted}
-          />
-        </>
-      )}
-      {sorted.length > 0 && (
-        <p className="text-xs text-zinc-300">
-          Cards ready for {ready} of {sorted.length} files. {unanswered} of {testCards.length} cards never answered.
-        </p>
-      )}
-      {(unchecked.length > 0 || plan.remake) && (
-        <div className={BOX}>
-          <p className="text-xs text-zinc-300">
-            Unchecked cards left: {unchecked.length} (in {uncheckedFiles.size} files).
-            {plan.remake ? ` New cards rejected by the source check: ${plan.remake.rejected}.` : ""}
-          </p>
-          {skippedFiles > 0 && (
-            <p className="text-xs text-amber-200">{skippedFiles} files kept their old cards because too few new ones passed.</p>
-          )}
-          {unchecked.length > 0 && (
-            <>
-              <p className="text-xs text-zinc-400">
-                Edited a card before this update? Open All cards below and tap Save on it first, so it is kept.
-              </p>
-              <button className={`${BUTTON} w-full`} disabled={working} onClick={() => void startRemake()}>
-                Remake all unchecked cards
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {cantRemake > 0 && (
-        <p className="text-xs text-zinc-400">
-          {cantRemake} other unchecked cards can’t be remade here (pasted notes, photos, or a file that is gone or not in this test). Check them by hand.
-        </p>
-      )}
-      {stale.length > 0 && (
-        <p className="text-xs text-amber-200">
-          Changed since their cards were made: {stale.map((f) => f.title).join("; ")}. Open the topic and tap Remake cards.
-        </p>
-      )}
-      {upcoming && (
-        <div className={BOX}>
-          <p className="text-sm text-white">
-            {studiedToday ? "Done for today. Next up: " : "Do this now: "}
-            {nameOf(upcoming.topicId)}
-          </p>
-          <p className="text-xs text-zinc-400">
-            {upcoming.final ? "Final days: weak topics and timed mixed practice." : `${notStarted} topics not started yet.`}
-          </p>
-          <button className={`${BUTTON} w-full`} onClick={() => setActive(upcoming)}>
-            {studiedToday ? "Do another session" : "Start session"} ({upcoming.steps.reduce((sum, s) => sum + s.minutes, 0)} min)
-          </button>
-        </div>
-      )}
-      {status && (
-        <div role="status" className="flex items-center gap-2 text-xs text-amber-200">
-          <span className="flex-1">{status}</span>
-          <button className={BUTTON} onClick={() => { stopped.current = true; }}>Stop</button>
-          <button className={BUTTON} onClick={() => setRun((n) => n + 1)}>Continue</button>
         </div>
       )}
       {plan.topics.length === 0 && <p className="text-sm text-zinc-400">No topics found in this test’s study guide. Add them below.</p>}
@@ -803,6 +705,119 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
           Add
         </button>
       </div>
+      </details>
+      <details className="space-y-3" open={inMock || undefined}>
+        <summary className="text-sm text-zinc-300">Test tools: mock exam, marks, Ready check</summary>
+      <label className="flex items-center gap-2 text-xs text-zinc-400">
+        How you study this class
+        <select
+          aria-label="Study style"
+          className="min-w-0 flex-1 rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-zinc-200"
+          value={kind}
+          onChange={(e) => setStyle(uid, courseId, e.target.value as Kind)}
+        >
+          {Object.entries(GUIDES).map(([id, g]) => (
+            <option key={id} value={id}>{g.label}</option>
+          ))}
+        </select>
+      </label>
+      {perDay > 1 && (
+        <p className="text-xs text-amber-200">
+          {unstudied} topics not studied yet. Do {perDay} sessions a day to cover them before the last {FINAL_DAYS} days.
+        </p>
+      )}
+      {plan.topics.length > 0 && (
+        <>
+          <MockExam
+            uid={uid}
+            storageKey={`cadence_mock_${uid}_${testId}`}
+            today={today}
+            testDay={testDay}
+            topics={plan.topics.map((t) => ({ id: t.id, name: t.name, cards: cardsIn(t.id) }))}
+            sheetIds={new Set(files.filter((f) => isWorksheet(withSheet(f, plan))).map((f) => f.id))}
+            history={plan.mocks ?? []}
+            geminiKey={geminiKey}
+            onResult={(result) => void addResult("mocks", result)}
+            onChanged={onChanged}
+          />
+          <ExamTools
+            today={today}
+            guide={guideText}
+            topics={plan.topics.map((t) => ({
+              id: t.id,
+              name: t.name,
+              cards: cardsIn(t.id),
+              texts: files.filter((f) => where.get(f.id) === t.id).map((f) => f.text),
+            }))}
+            marks={plan.marks ?? []}
+            onMark={(mark) => void addResult("marks", mark)}
+          />
+          <ReadyCheck
+            uid={uid}
+            today={today}
+            testDay={testDay}
+            topics={plan.topics.map((t) => ({
+              id: t.id,
+              name: t.name,
+              cards: openIn(t.id),
+              files: files
+                .filter((f) => where.get(f.id) === t.id)
+                .map((f) => ({
+                  id: f.id,
+                  title: f.title,
+                  worksheet: isSheet(f),
+                  url: driveUrl(f.externalSourceId),
+                })),
+            }))}
+            mocks={plan.mocks ?? []}
+            state={plan.ready ?? {}}
+            onSave={saveReady}
+            onAsked={(card) => {
+              const asked = { ...card, misses: 0 };
+              onChanged([asked]);
+              saveCard(uid, asked).catch(() => setStatus("That couldn't be saved. Check your connection."));
+            }}
+            onDeleted={onDeleted}
+          />
+        </>
+      )}
+      {sorted.length > 0 && (
+        <p className="text-xs text-zinc-300">
+          Cards ready for {ready} of {sorted.length} files. {unanswered} of {testCards.length} cards never answered.
+        </p>
+      )}
+      {(unchecked.length > 0 || plan.remake) && (
+        <div className={BOX}>
+          <p className="text-xs text-zinc-300">
+            Unchecked cards left: {unchecked.length} (in {uncheckedFiles.size} files).
+            {plan.remake ? ` New cards rejected by the source check: ${plan.remake.rejected}.` : ""}
+          </p>
+          {skippedFiles > 0 && (
+            <p className="text-xs text-amber-200">{skippedFiles} files kept their old cards because too few new ones passed.</p>
+          )}
+          {unchecked.length > 0 && (
+            <>
+              <p className="text-xs text-zinc-400">
+                Edited a card before this update? Open All cards below and tap Save on it first, so it is kept.
+              </p>
+              <button className={`${BUTTON} w-full`} disabled={working} onClick={() => void startRemake()}>
+                Remake all unchecked cards
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {cantRemake > 0 && (
+        <p className="text-xs text-zinc-400">
+          {cantRemake} other unchecked cards can’t be remade here (pasted notes, photos, or a file that is gone or not in this test). Check them by hand.
+        </p>
+      )}
+      {stale.length > 0 && (
+        <p className="text-xs text-amber-200">
+          Changed since their cards were made: {stale.map((f) => f.title).join("; ")}. Open the topic and tap Remake cards.
+        </p>
+      )}
+      </details>
     </div>
   );
 }

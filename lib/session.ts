@@ -21,6 +21,14 @@ export interface Session {
 // Not a bare "solutions": that is also a chemistry topic.
 const WORKSHEET = /work ?sheet|exercise|exercice|practice|problem set|quiz|drill|solved|answer(s| key| sheet)|corrig/i;
 
+const NOTES = /\.(pptx?|ppsx)$|(?<![a-z])(notes?|lessons?|slides?|summary|power ?point|ppt)(?![a-z])/i;
+
+/** What a clear file name says: true for a worksheet, false for notes or slides, undefined when unsure. */
+export function titleSheet(title: string): boolean | undefined {
+  if (WORKSHEET.test(title)) return true;
+  return NOTES.test(title.replace(/_/g, " ")) ? false : undefined;
+}
+
 /** Worksheets can hold the answers, so their text stays hidden until you've tried them. */
 export function isWorksheet(file: { title: string; materialRole?: string; text?: string; sheet?: boolean }): boolean {
   // Your own switch on the file wins over any guess.

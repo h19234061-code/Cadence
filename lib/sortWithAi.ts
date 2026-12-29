@@ -7,19 +7,25 @@ export interface FileVerdict {
   sheet: boolean;
 }
 
-/** The start and the end: worksheets often open with instructions and finish with the answers. */
-const sample = (text: string) => (text.length <= 2600 ? text : `${text.slice(0, 1700)}\n...\n${text.slice(-890)}`);
+/** The start, middle and end, so a few closing questions don't make notes look like a worksheet. */
+const sample = (text: string) => {
+  if (text.length <= 2600) return text;
+  const middle = Math.floor(text.length / 2);
+  return `${text.slice(0, 1100)}\n...\n${text.slice(middle - 400, middle + 400)}\n...\n${text.slice(-690)}`;
+};
 
 export async function readWithAi(
   key: string,
   topics: Array<{ id: string; name: string }>,
-  files: Array<{ id: string; title: string; text: string }>
+  files: Array<{ id: string; title: string; text: string }>,
+  guide = ""
 ): Promise<Record<string, FileVerdict>> {
   const res = await fetch("/api/study-guide", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-gemini-key": key },
     body: JSON.stringify({
       topics: topics.map((t) => t.name),
+      context: guide.slice(0, 4000),
       items: files.map((f) => ({ id: f.id, title: f.title, excerpt: sample(f.text) })),
     }),
     signal: AbortSignal.timeout(65_000),

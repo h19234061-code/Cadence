@@ -30,6 +30,15 @@ function keywords(topic: string): string[] {
 
 const count = (text: string, word: string) => text.match(new RegExp(`(?<![\\p{L}])${word}`, "gu"))?.length ?? 0;
 
+/** The topic whose number is in the file name, such as as in "Topic 3 slides". -1 when there is none. */
+export function titleTopic(title: string, topics: string[]): number {
+  const head = title.toLowerCase().replace(/_/g, " ");
+  return topics.findIndex((topic) => {
+    const number = /^(?:topic|chapter|unit|lesson|module|chapitre|leçon|unité)\s*(\d+)/i.exec(topic)?.[1];
+    return Boolean(number) && new RegExp(`\\b(?:topic|chapter|unit|ch|module|chapitre)\\.?\\s*0*${number}(?!\\d)`).test(head);
+  });
+}
+
 /** Which topics a file is about: named in its title, or mentioned repeatedly inside. */
 export function matchTopics(title: string, text: string, topics: string[]): number[] {
   const head = title.toLowerCase().replace(/_/g, " ");
