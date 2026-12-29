@@ -14,7 +14,7 @@ import { isWorksheet, nextSession, readingNotes, type Session, type Step } from 
 import { useKind } from "@/lib/studyStyle";
 import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
 import { reminderFile } from "@/lib/reminder";
-import { fetchPlan, planColour, sortFiles, topicsForTest, upcomingTests, type TestPlan } from "@/lib/testPlan";
+import { fetchPlan, planColour, sortFiles, topicsForTest, upcomingTests, withSheet, type TestPlan } from "@/lib/testPlan";
 
 const HOW: Record<Step, [string, string]> = {
   lesson: ["Read your notes", "Read one part at a time."],
@@ -33,7 +33,7 @@ const names = (files: VaultFile[]) =>
 /** What each step holds today, counted the way the study screen picks it. */
 function details(session: Session, { plan, files, cards }: Loaded, savedPart: number): Record<Step, string> {
   const where = sortFiles(files, plan);
-  const marked = files.map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }));
+  const marked = files.map((f) => withSheet(f, plan));
   const drill = session.final && EXAM_DRILL[session.kind ?? "general"];
   const mine = marked.filter((f) => where.get(f.id) === session.topicId);
   const shown = drill ? marked.filter((f) => where.get(f.id)) : mine;

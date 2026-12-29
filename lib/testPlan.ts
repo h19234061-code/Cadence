@@ -6,6 +6,7 @@ import { guideTopics, matchTopics } from "@/lib/guideTopics";
 import type { DeadlineRecord } from "@/lib/firestore";
 import type { MaterialRecord } from "@/lib/materials";
 import { topicColour, type StudyCard, type TopicMark } from "@/lib/cards";
+import type { FileVerdict } from "@/lib/sortWithAi";
 
 export interface MockResult {
   day: string;
@@ -37,8 +38,8 @@ export interface TestPlan {
   done?: Record<string, string>;
   mocks?: MockResult[];
   marks?: RealMark[];
-  /** Files the AI was already asked to sort, so it isn't asked twice. */
-  tried?: string[];
+  /** What the AI made of each file. `v` says which file and topics it saw, so it isn't asked twice. */
+  ai?: Record<string, FileVerdict & { v: string }>;
   /** Set once you ask for unchecked cards to be remade. `skipped` files kept their old cards. */
   remake?: { rejected: number; skipped: string[] };
 }
@@ -59,12 +60,21 @@ export function topicsForTest(materials: MaterialRecord[], deadlineId: string): 
   return guideTopics(text).map((name, i) => ({ id: `t${i}`, name }));
 }
 
-/** The topic each file belongs to: where you put it, or where its words point. "" means unsorted. */
+export const verdictVersion = (file: { contentHash: string }, topics: TestPlan["topics"]) =>
+  `${file.contentHash}:${topics.map((t) => t.id).join()}`;
+
+/** Adds the worksheet answer: yours first, then the AI's. With neither, the title and text decide. */
+export const withSheet = <F extends { id: string }>(file: F, plan: TestPlan) => ({
+  ...file,
+  sheet: plan.sheets?.[file.id] ?? plan.ai?.[file.id]?.sheet,
+});
+
+/** The topic each file belongs to: where you put it, where the AI did, or where its words point. "" means none. */
 export function sortFiles(files: Array<{ id: string; title: string; text: string }>, plan: TestPlan): Map<string, string> {
   const names = plan.topics.map((t) => t.name);
   return new Map(
     files.map((file) => {
-      const chosen = plan.placed[file.id];
+      const chosen = plan.placed[file.id] ?? plan.ai?.[file.id]?.topic;
       if (chosen === "" || plan.topics.some((t) => t.id === chosen)) return [file.id, chosen];
       return [file.id, plan.topics[matchTopics(file.title, file.text, names)[0]]?.id ?? ""];
     })
@@ -80,7 +90,7 @@ export async function fetchPlan(uid: string, deadlineId: string, cached = false)
   const snap = await (cached ? getDocFromCache : getDoc)(planDoc(uid, deadlineId));
   if (!snap.exists()) return null;
   const data = snap.data() as Partial<TestPlan>;
-  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [], tried: data.tried ?? [], ...(data.remake ? { remake: data.remake } : {}) };
+  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [], ai: data.ai ?? {}, ...(data.remake ? { remake: data.remake } : {}) };
 }
 
 /** Records one file without overwriting changes made to the rest of the plan meanwhile. */

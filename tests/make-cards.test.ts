@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { guideTopics } from "@/lib/guideTopics";
 import { cardStart, inText, makeFileCards, PART } from "@/lib/makeCards";
 import { isWorksheet } from "@/lib/session";
-import { sortWithAi } from "@/lib/sortWithAi";
+import { readWithAi } from "@/lib/sortWithAi";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,11 +25,19 @@ describe("making cards from a file", () => {
     expect(isWorksheet({ title: "Solutions", text: "Solution: a mixture" })).toBe(false);
   });
 
-  it("only places files in topics that exist", async () => {
-    const matches = [{ id: "a", topics: [1] }, { id: "b", topics: [9] }, { id: "zz", topics: [0] }];
+  it("only accepts topics that exist, and keeps files that fit none out of the test", async () => {
+    const matches = [
+      { id: "a", topic: 1, worksheet: true },
+      { id: "b", topic: -1, worksheet: false },
+      { id: "c", topic: 9, worksheet: false },
+      { id: "zz", topic: 0, worksheet: true },
+    ];
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ matches }))));
-    const files = ["a", "b"].map((id) => ({ id, title: id, text: "t" }));
-    expect(await sortWithAi("key", [{ id: "t0", name: "A" }, { id: "t1", name: "B" }], files)).toEqual({ a: "t1" });
+    const files = ["a", "b", "c"].map((id) => ({ id, title: id, text: "t" }));
+    expect(await readWithAi("key", [{ id: "t0", name: "A" }, { id: "t1", name: "B" }], files)).toEqual({
+      a: { topic: "t1", sheet: true },
+      b: { topic: "", sheet: false },
+    });
   });
 });
 

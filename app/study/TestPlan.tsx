@@ -19,8 +19,8 @@ import { EXAM_DRILL, GUIDES, type Kind } from "@/lib/subjects";
 import { FINAL_DAYS, isWorksheet, nextSession, type Session as Planned } from "@/lib/session";
 import { cardStart, hasSource, inText, makeFileCards, partsLeft, PART, PARTS } from "@/lib/makeCards";
 import { onceAcrossTabs } from "@/lib/lock";
-import { sortRequests, sortWithAi } from "@/lib/sortWithAi";
-import { planColour, fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, type TestPlan as Plan } from "@/lib/testPlan";
+import { AI_BATCH, readWithAi } from "@/lib/sortWithAi";
+import { planColour, fetchPlan, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, verdictVersion, withSheet, type TestPlan as Plan } from "@/lib/testPlan";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
@@ -183,7 +183,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
     const passed = sent.filter((c) => hasSource(c.source, file.text) && (!sheet || inText(c.question, file.text)));
     return { cards: passed, rejected: sent.length - passed.length };
   };
-  const sheetOf = (file: VaultFile) => isWorksheet({ ...file, sheet: planRef.current.sheets?.[file.id] });
+  const sheetOf = (file: VaultFile) => isWorksheet(withSheet(file, planRef.current));
 
   /** A session or mock exam holds on to cards, so they are only swapped between them. */
   const inUse = () => {
@@ -297,25 +297,27 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       // Keep the topics, unless none were found: a later Sync may find them.
       if (!saved && planRef.current.topics.length > 0) await savePlan(uid, testId, planRef.current);
 
-      // Files the words couldn't place are sorted by the AI, once each.
-      const loose = sortFiles(list, planRef.current);
-      const { topics, placed, tried = [] } = planRef.current;
-      const mark = (f: VaultFile) => `${f.id}:${f.contentHash}:${topics.length}`;
-      const unplaced = list.filter((f) => !loose.get(f.id) && placed[f.id] === undefined && !tried.includes(mark(f)));
-      if (geminiKey && topics.length > 0 && unplaced.length > 0 && takeCardCalls(today, sortRequests(unplaced.length), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) {
-        setStatus(`Sorting ${unplaced.length} files into topics…`);
-        try {
-          const moved = await sortWithAi(geminiKey, topics, unplaced);
+      // The AI reads every file once: worksheet or notes, and which topic.
+      const { topics } = planRef.current;
+      const unread = list.filter((f) => planRef.current.ai?.[f.id]?.v !== verdictVersion(f, topics));
+      if (geminiKey && topics.length > 0) {
+        for (let start = 0; start < unread.length; start += AI_BATCH) {
+          if (stopped.current || !takeCardCalls(today, 1, nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) break;
+          setStatus(`Checking files ${start + 1} to ${Math.min(start + AI_BATCH, unread.length)} of ${unread.length}…`);
+          const batch = unread.slice(start, start + AI_BATCH);
+          try {
+            const found = await readWithAi(geminiKey, topics, batch);
+            if (!alive) return;
+            const ai = Object.fromEntries(
+              batch.flatMap((f) => (found[f.id] ? [[f.id, { ...found[f.id], v: verdictVersion(f, topics) }]] : []))
+            );
+            await update({ ...planRef.current, ai: { ...planRef.current.ai, ...ai } }, { ai });
+          } catch {
+            // The rest are checked next visit. Card making still goes ahead.
+            break;
+          }
           if (!alive) return;
-          const next = [...tried, ...unplaced.map(mark)];
-          await update(
-            { ...planRef.current, placed: { ...planRef.current.placed, ...moved }, tried: next },
-            { placed: moved, tried: next }
-          );
-        } catch {
-          // Sorting can wait for the next visit. Card making still goes ahead.
         }
-        if (!alive) return;
         setStatus("");
       }
 
@@ -422,7 +424,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
 
   if (!plan) return <p role="status" className="text-sm text-zinc-400">{status}</p>;
 
-  const groups = [...plan.topics, { id: "", name: "Unsorted" }];
+  const groups = [...plan.topics, { id: "", name: "Not in this test" }];
 
   const cardsIn = (topicId: string) => cards.filter((c) => c.source_id && where.get(c.source_id) === topicId);
   const done = plan.done ?? {};
@@ -438,7 +440,8 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const studiedToday = Object.values(done).includes(today);
   const notStarted = plan.topics.filter((t) => !done[t.id]).length;
 
-  const unsorted = files.filter((f) => !where.get(f.id));
+  const isSheet = (f: VaultFile) => isWorksheet(withSheet(f, plan));
+  const waiting = files.filter((f) => plan.ai?.[f.id]?.v !== verdictVersion(f, plan.topics)).length;
 
   // The saved list is yours, so a guide the teacher updated only offers its new topics.
   const have = new Set(plan.topics.map((t) => t.name.toLowerCase()));
@@ -475,7 +478,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         topic={nameOf(active.topicId)}
         files={files
           .filter((f) => (active.final && EXAM_DRILL[active.kind ?? "general"] ? where.get(f.id) : where.get(f.id) === active.topicId))
-          .map((f) => ({ ...f, sheet: plan.sheets?.[f.id] }))}
+          .map((f) => withSheet(f, plan))}
         topicCards={cardsIn(active.topicId)}
         // Cards you made by hand belong to no file, so they join mixed practice.
         testCards={testCards}
@@ -504,10 +507,8 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         savedSources={savedSources}
         onAdded={() => setRun((n) => n + 1)}
       />
-      {unsorted.length > 0 && plan.topics.length > 0 && (
-        <p className="text-xs text-zinc-400">
-          {unsorted.length} files aren’t in this test’s topics. If one belongs, move it under Unsorted below.
-        </p>
+      {waiting > 0 && plan.topics.length > 0 && (
+        <p className="text-xs text-zinc-400">{waiting} files are still waiting for the AI to check them.</p>
       )}
       {newTopics.length > 0 && (
         <div className={BOX}>
@@ -550,7 +551,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
             today={today}
             testDay={testDay}
             topics={plan.topics.map((t) => ({ id: t.id, name: t.name, cards: cardsIn(t.id) }))}
-            sheetIds={new Set(files.filter((f) => isWorksheet({ ...f, sheet: plan.sheets?.[f.id] })).map((f) => f.id))}
+            sheetIds={new Set(files.filter((f) => isWorksheet(withSheet(f, plan))).map((f) => f.id))}
             history={plan.mocks ?? []}
             onResult={(result) => void addResult("mocks", result)}
             onChanged={onChanged}
@@ -597,7 +598,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       )}
       {cantRemake > 0 && (
         <p className="text-xs text-zinc-400">
-          {cantRemake} other unchecked cards can’t be remade here (pasted notes, photos, or a file that is gone or unsorted). Check them by hand.
+          {cantRemake} other unchecked cards can’t be remade here (pasted notes, photos, or a file that is gone or not in this test). Check them by hand.
         </p>
       )}
       {stale.length > 0 && (
@@ -628,7 +629,10 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       )}
       {plan.topics.length === 0 && <p className="text-sm text-zinc-400">No topics found in this test’s study guide. Add them below.</p>}
       {groups.map((topic) => {
-        const own = files.filter((f) => where.get(f.id) === topic.id);
+        // Worksheets first, then notes.
+        const own = files
+          .filter((f) => where.get(f.id) === topic.id)
+          .sort((a, b) => Number(isSheet(b)) - Number(isSheet(a)));
         if (topic.id === "" && own.length === 0) return null;
         const topicCards = cards.filter((c) => own.some((f) => f.id === c.source_id));
         const count = topicCards.length;
@@ -675,13 +679,18 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
                 <button className={`${BUTTON} ${chosen ? "" : "bg-[#27272A]"}`} aria-pressed={!chosen} onClick={() => setMark(null)}>Auto</button>
               </div>
             )}
-            {own.map((f) => (
+            {own.map((f, i) => (
               <div key={f.id} className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+                {(i === 0 || isSheet(f) !== isSheet(own[i - 1])) && (
+                  <p className="w-full font-medium text-zinc-400">
+                    {isSheet(f) ? "Worksheets: practice questions and tests" : "Notes: learn the topic, then practise"}
+                  </p>
+                )}
                 <span className="min-w-0 flex-1 truncate" title={f.title}>{f.title}</span>
                 <label className="flex items-center gap-1">
                   <input
                     type="checkbox"
-                    checked={isWorksheet({ ...f, sheet: plan.sheets?.[f.id] })}
+                    checked={isWorksheet(withSheet(f, plan))}
                     onChange={(e) => {
                       const sheets = { [f.id]: e.target.checked };
                       void update({ ...planRef.current, sheets: { ...planRef.current.sheets, ...sheets } }, { sheets });

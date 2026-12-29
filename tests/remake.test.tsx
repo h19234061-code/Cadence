@@ -70,20 +70,20 @@ describe("swapping cards", () => {
   });
 });
 
-it("sorts leftover files with the AI by itself, once", async () => {
+it("has the AI check every file once, for its topic and whether it is a worksheet", async () => {
   saved.cards = [];
   saved.plan = { topics: [{ id: "t0", name: "Petroleum" }], placed: {}, carded: { f: "h" } };
-  const ask = vi.fn(async () => new Response(JSON.stringify({ matches: [{ id: "f", topics: [0] }] })));
+  const ask = vi.fn(async () => new Response(JSON.stringify({ matches: [{ id: "f", topic: 0, worksheet: true }] })));
   vi.stubGlobal("fetch", ask);
   const screenFor = () => (
     <TestPlan uid="u" testId="e" testDay="2027-01-21" courseId="c" today="2026-12-29" geminiKey="k" cards={[]}
       onAdded={() => {}} onChanged={() => {}} onDeleted={() => {}} />
   );
   render(screenFor());
-  await waitFor(() => expect(saved.plan).toMatchObject({ placed: { f: "t0" }, tried: ["f:h:1"] }));
+  await waitFor(() => expect(saved.plan).toMatchObject({ ai: { f: { topic: "t0", sheet: true, v: "h:t0" } } }));
   cleanup();
   render(screenFor());
-  await screen.findAllByText(/Petroleum/);
+  await screen.findByText("Worksheets: practice questions and tests");
   await new Promise((done) => setTimeout(done, 50));
   expect(ask).toHaveBeenCalledTimes(1);
   saved.plan = {};
@@ -92,6 +92,8 @@ it("sorts leftover files with the AI by itself, once", async () => {
 it("remakes unchecked cards from the button and counts the rejected ones", async () => {
   const old = card("1", "Name CH4");
   saved.cards = [old];
+  // The file was already checked, so nothing is sent until you tap.
+  saved.plan = { ai: { f: { topic: "t0", sheet: false, v: "h:t0" } } };
   const sent = [made("Name CH4"), { question: "Invented", answer: "x", source: "not in the file at all" }];
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ cards: sent }))));
   render(
