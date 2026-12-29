@@ -739,7 +739,15 @@ export async function syncGoogleCalendarAndClassroom(
     }
     const saved = await saveVaultItems(uid, drafts);
     if (!saved.ok) vaultNote = " Class posts weren't saved to the Vault: sync again to retry.";
-    else if (saved.value.addedCount > 0) vaultNote += ` ${saved.value.addedCount} added to the Vault.`;
+  }
+
+  // A class with only files still needs to exist, or they'd have nowhere to go.
+  for (const { gcName, materials, work, posts } of loaded) {
+    const hasFiles = [...materials.items, ...work.items, ...(posts.all ?? [])].some((p) => p.materials?.length);
+    if (!hasFiles) continue;
+    const gem = pickSubjectGem(gcName.toLowerCase()) ?? "Concept Explorer";
+    const { course, isNewCourse } = ensureCourse(state, gcName, gem);
+    if (isNewCourse) await saveCourse(uid, course);
   }
 
   // Not awaited: reading files can take minutes and the plan is already saved.

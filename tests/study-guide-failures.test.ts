@@ -86,7 +86,9 @@ describe("study guide matching", () => {
         ? new Response(JSON.stringify({ mimeType: "application/msword" }))
         : base(url, init)
     );
-    expect(await run()).toContain("Physics skipped (old .doc format, save it as .docx or PDF), 1: lesson.");
+    // One short line; the name and reason are on the missing files list.
+    expect(await run()).toContain("2 items couldn't be read");
+    expect(readMissing("u", "p")?.items[0]).toMatchObject({ name: "lesson", why: "old .doc format, save it as .docx or PDF" });
   });
 
   it("says why the AI failed and stops asking after two tries", async () => {
@@ -102,7 +104,7 @@ describe("study guide matching", () => {
       uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines: [],
       classFiles: [{ courseName: "Physics", posts: [classPost("gcm_g", null, "Study guide", "waves", []), ...more] }],
     });
-    expect(message).toContain("Gemini wasn't available (Google's AI is overloaded");
+    expect(message).toContain("The AI wasn't available");
     expect(asked).toBe(2);
   });
 
@@ -114,9 +116,9 @@ describe("study guide matching", () => {
       if (url.includes("/guide") && !url.includes("fields=")) return new Response("Topic 2: Naming Compounds; Topic 3: Waves");
       return base(url, init);
     });
-    const message = await run();
+    await run();
     expect(asked).toBe(0);
-    expect(message).toContain("2 topics (Topic 2: Naming Compounds; Topic 3: Waves), 1 of 1 files saved (1 unsorted)");
+    expect(mocks.save.mock.calls.flatMap(([, drafts]) => drafts)).toMatchObject([{ externalSourceId: "classroom-file:lesson" }]);
   });
 
   it("saves the guide once, so deleting it sticks", async () => {
@@ -149,14 +151,31 @@ describe("study guide matching", () => {
     expect(readMissing("u", "p")?.items.map((i) => i.id)).toEqual(["lesson"]);
   });
 
-  it("lists every file of a class without a study guide, and its links", async () => {
-    await matchStudyGuides({
+  it("saves the files of a class without a study guide, and lists only its links", async () => {
+    const message = await matchStudyGuides({
       uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines: [],
       classFiles: [{ courseName: "Physics", posts: [
         classPost("gcm_n", null, "Lesson", "", [...file("lesson"), {}]),
       ] }],
     });
-    expect(readMissing("u", "p")?.items.map((i) => i.id)).toEqual(["lesson", "link:gcm_n"]);
+    expect(message).toBe(" Class files are ready.");
+    expect(mocks.save.mock.calls[0][1]).toMatchObject([{ externalSourceId: "classroom-file:lesson", topic: "Unsorted" }]);
+    expect(readMissing("u", "p")?.items.map((i) => i.id)).toEqual(["link:gcm_n"]);
+  });
+
+  it("reads Google Sheets and follows Drive shortcuts", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/short?fields=")) {
+        return new Response(JSON.stringify({ mimeType: "application/vnd.google-apps.shortcut", shortcutDetails: { targetId: "sheet" } }));
+      }
+      if (url.includes("fields=")) return new Response(JSON.stringify({ mimeType: "application/vnd.google-apps.spreadsheet" }));
+      return new Response(url.includes("/sheet/export?mimeType=text%2Fcsv") ? "methane,CH4" : "", { status: 200 });
+    });
+    await matchStudyGuides({
+      uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines: [],
+      classFiles: [{ courseName: "Physics", posts: [classPost("gcm_n", null, "Lesson", "", file("short"))] }],
+    });
+    expect(mocks.save.mock.calls[0][1]).toMatchObject([{ externalSourceId: "classroom-file:short", text: "methane,CH4" }]);
   });
 
   it("keeps older entries after a partial load, and what you hid", () => {

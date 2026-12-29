@@ -37,6 +37,8 @@ export interface TestPlan {
   done?: Record<string, string>;
   mocks?: MockResult[];
   marks?: RealMark[];
+  /** Files the AI was already asked to sort, so it isn't asked twice. */
+  tried?: string[];
   /** Set once you ask for unchecked cards to be remade. `skipped` files kept their old cards. */
   remake?: { rejected: number; skipped: string[] };
 }
@@ -78,7 +80,7 @@ export async function fetchPlan(uid: string, deadlineId: string, cached = false)
   const snap = await (cached ? getDocFromCache : getDoc)(planDoc(uid, deadlineId));
   if (!snap.exists()) return null;
   const data = snap.data() as Partial<TestPlan>;
-  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [], ...(data.remake ? { remake: data.remake } : {}) };
+  return { topics: data.topics ?? [], placed: data.placed ?? {}, carded: data.carded ?? {}, done: data.done ?? {}, sheets: data.sheets ?? {}, mocks: data.mocks ?? [], marks: data.marks ?? [], tried: data.tried ?? [], ...(data.remake ? { remake: data.remake } : {}) };
 }
 
 /** Records one file without overwriting changes made to the rest of the plan meanwhile. */

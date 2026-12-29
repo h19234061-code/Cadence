@@ -72,7 +72,6 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const [guide, setGuide] = useState<Plan["topics"]>([]);
   const [newTopic, setNewTopic] = useState("");
   const [removing, setRemoving] = useState("");
-  const [sorting, setSorting] = useState(false);
   const [remaking, setRemaking] = useState("");
   const [working, setWorking] = useState(false);
   const [pasted, setPasted] = useState<Record<string, string>>({});
@@ -298,6 +297,28 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       // Keep the topics, unless none were found: a later Sync may find them.
       if (!saved && planRef.current.topics.length > 0) await savePlan(uid, testId, planRef.current);
 
+      // Files the words couldn't place are sorted by the AI, once each.
+      const loose = sortFiles(list, planRef.current);
+      const { topics, placed, tried = [] } = planRef.current;
+      const mark = (f: VaultFile) => `${f.id}:${f.contentHash}:${topics.length}`;
+      const unplaced = list.filter((f) => !loose.get(f.id) && placed[f.id] === undefined && !tried.includes(mark(f)));
+      if (geminiKey && topics.length > 0 && unplaced.length > 0 && takeCardCalls(today, sortRequests(unplaced.length), nearest ? DAILY_CARD_CALLS : LATER_TEST_CALLS)) {
+        setStatus(`Sorting ${unplaced.length} files into topics…`);
+        try {
+          const moved = await sortWithAi(geminiKey, topics, unplaced);
+          if (!alive) return;
+          const next = [...tried, ...unplaced.map(mark)];
+          await update(
+            { ...planRef.current, placed: { ...planRef.current.placed, ...moved }, tried: next },
+            { placed: moved, tried: next }
+          );
+        } catch {
+          // Sorting can wait for the next visit. Card making still goes ahead.
+        }
+        if (!alive) return;
+        setStatus("");
+      }
+
       const where = sortFiles(list, planRef.current);
       const todo = list.flatMap((file) => {
         const has = cardsRef.current.some((c) => c.source_id === file.id);
@@ -417,21 +438,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   const studiedToday = Object.values(done).includes(today);
   const notStarted = plan.topics.filter((t) => !done[t.id]).length;
 
-  // Files in no topic are never asked about, so say so above the Start button.
   const unsorted = files.filter((f) => !where.get(f.id));
-  const sortNow = async () => {
-    setSorting(true);
-    try {
-      const moved = await sortWithAi(geminiKey, plan.topics, unsorted);
-      if (Object.keys(moved).length === 0) return setStatus("The AI found no topic for these files. Move them by hand under Unsorted.");
-      await place(moved);
-      setRun((n) => n + 1);
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : "The files couldn't be sorted.");
-    } finally {
-      setSorting(false);
-    }
-  };
 
   // The saved list is yours, so a guide the teacher updated only offers its new topics.
   const have = new Set(plan.topics.map((t) => t.name.toLowerCase()));
@@ -498,14 +505,9 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
         onAdded={() => setRun((n) => n + 1)}
       />
       {unsorted.length > 0 && plan.topics.length > 0 && (
-        <div className={BOX}>
-          <p className="text-sm text-amber-200">{unsorted.length} files are in no topic, so you won’t be asked about them.</p>
-          {geminiKey && (
-            <button className={BUTTON} disabled={sorting} onClick={() => void sortNow()}>
-              {sorting ? "Sorting…" : `Sort them with AI (requests: ${sortRequests(unsorted.length)})`}
-            </button>
-          )}
-        </div>
+        <p className="text-xs text-zinc-400">
+          {unsorted.length} files aren’t in this test’s topics. If one belongs, move it under Unsorted below.
+        </p>
       )}
       {newTopics.length > 0 && (
         <div className={BOX}>

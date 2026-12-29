@@ -182,29 +182,34 @@ async function readDriveFile(
     signal: AbortSignal.timeout(ms),
   });
   const url = `${DRIVE}/${encodeURIComponent(file.id)}`;
-  const meta = await fetch(`${url}?fields=mimeType,size,modifiedTime&supportsAllDrives=true`, init());
+  const meta = await fetch(`${url}?fields=mimeType,size,modifiedTime,shortcutDetails&supportsAllDrives=true`, init());
   if (!meta.ok) throw new Error(`Drive ${meta.status}`);
-  const { mimeType = "", size, modifiedTime: stamp = "" } = (await meta.json()) as {
+  const { mimeType = "", size, modifiedTime: stamp = "", shortcutDetails } = (await meta.json()) as {
+    shortcutDetails?: { targetId?: string };
     mimeType?: string;
     size?: string;
     modifiedTime?: string;
   };
+  // A shortcut is only a pointer, so read the file it points to.
+  if (shortcutDetails?.targetId) return readDriveFile({ id: shortcutDetails.targetId, title: file.title }, token, known);
   if (known?.(stamp)) return { text: "", stamp };
   if (Number(size ?? 0) > MAX_OFFICE_BYTES) return { text: "", stamp, why: `over ${MAX_OFFICE_BYTES / 1024 / 1024} MB` };
   const isGoogleText =
     mimeType === "application/vnd.google-apps.document" ||
     mimeType === "application/vnd.google-apps.presentation";
-  // Sheets, Forms and drawings have no plain-text download.
-  if (!isGoogleText && mimeType.startsWith("application/vnd.google-apps.")) {
-    return { text: "", stamp, why: "Google Sheets, Forms and drawings aren't read" };
+  // Only the first tab of a Sheet can be downloaded this way.
+  const isSheet = mimeType === "application/vnd.google-apps.spreadsheet";
+  const isGoogle = isGoogleText || isSheet;
+  if (!isGoogle && mimeType.startsWith("application/vnd.google-apps.")) {
+    return { text: "", stamp, why: "Google Forms and drawings aren't read" };
   }
-  if (!isGoogleText && !canRead(mimeType, file.title)) return { text: "", stamp, why: unsupported(mimeType) };
+  if (!isGoogle && !canRead(mimeType, file.title)) return { text: "", stamp, why: unsupported(mimeType) };
   const res = await fetch(
-    isGoogleText ? `${url}/export?mimeType=text%2Fplain` : `${url}?alt=media&supportsAllDrives=true`,
+    isGoogle ? `${url}/export?mimeType=text%2F${isSheet ? "csv" : "plain"}` : `${url}?alt=media&supportsAllDrives=true`,
     init(60_000)
   );
   if (!res.ok) throw new Error(`Drive ${res.status}`);
-  if (isGoogleText) return { text: await res.text(), stamp };
+  if (isGoogle) return { text: await res.text(), stamp };
   return { ...(await readBytes(await res.arrayBuffer(), file.title, mimeType)), stamp };
 }
 
@@ -321,7 +326,13 @@ interface Unit {
 function readMemory(key: string): Memory {
   try {
     const saved = JSON.parse(window.localStorage.getItem(key) ?? "") as Memory;
-    if (saved.guides && saved.verdicts) return saved;
+    if (saved.guides && saved.verdicts) {
+      // Sheets and shortcuts weren't read before, so those are tried again.
+      for (const [id, file] of Object.entries(saved.unreadable ?? {})) {
+        if (file.why.startsWith("Google Sheets")) delete saved.unreadable?.[id];
+      }
+      return saved;
+    }
   } catch {
     // Nothing saved yet, or unreadable: judge everything again.
   }
@@ -344,7 +355,6 @@ function recordMissing(uid: string, courses: CourseRecord[], classFiles: ClassFi
   for (const [courseId, classes] of byCourse) {
     const memory = readMemory(`cadence_match_${uid}_${courseId}`);
     const posts = classes.flatMap((c) => c.posts);
-    const hasGuide = posts.some((p) => isStudyGuide(p.title)) || Object.keys({ ...memory.guides, ...memory.verdicts }).length > 0;
     const items = new Map<string, MissingItem>();
     for (const post of posts) {
       const guide = isStudyGuide(post.title);
@@ -356,7 +366,7 @@ function recordMissing(uid: string, courses: CourseRecord[], classFiles: ClassFi
           id: file.id,
           name: file.title,
           scan: memory.unreadable?.[file.id]?.scan,
-          why: why ?? (hasGuide ? "not saved yet, tap Sync again" : "no study guide found for this class, so Sync didn't save it"),
+          why: why ?? "not saved yet, tap Sync again",
         });
       }
       const failedGuide = reasons.get(post.postId);
@@ -377,13 +387,6 @@ function recordMissing(uid: string, courses: CourseRecord[], classFiles: ClassFi
 class Busy extends Error {}
 /** Gemini didn't answer. The message is written for the student. */
 class AiFailed extends Error {}
-
-const SHOWN = 8;
-
-function listNames(items: string[]): string {
-  const more = items.length - SHOWN;
-  return items.slice(0, SHOWN).join("; ") + (more > 0 ? `; and ${more} more` : "");
-}
 
 function whyFailed(err: unknown): string {
   const status = err instanceof Error ? /^Drive (\d+)$/.exec(err.message)?.[1] : undefined;
@@ -425,8 +428,8 @@ async function askGemini<T>(key: string, body: object): Promise<T> {
 }
 
 /**
- * Saves every readable file of a class that has a study guide to the Vault,
- * sorted by the guide's topics. Gemini is only asked about a guide whose topics can't be read
+ * Saves every readable class file to the Vault,
+ * sorted by a study guide's topics when there is one. Gemini is only asked about a guide whose topics can't be read
  * directly, and nothing waits on it. Returns a sentence for the sync banner.
  */
 let running = false;
@@ -462,15 +465,14 @@ async function checkClassFiles(params: {
   const key = readGeminiKey();
 
   const materials = await fetchMaterials(uid);
-  const notes: string[] = [];
   /** Files with no usable text, and why. */
   const skipped: Array<{ course: string; name: string; why: string }> = [];
   let blocked = false;
   let aiFailures = 0;
   /** Why Gemini stopped being asked. */
   let aiOff = "";
-  /** Classes where nothing looked like a study guide. */
-  const noGuide: string[] = [];
+  /** Set when a class didn't finish, with the reason if there is one. */
+  let stoppedEarly: string | null = null;
 
   for (const { courseName, posts } of classFiles) {
     const skip = (name: string, why: string, id?: string) => {
@@ -479,19 +481,11 @@ async function checkClassFiles(params: {
     };
     try {
       const course = courseFor(courses, courseName);
-      if (!course) {
-        if (posts.some((p) => isStudyGuide(p.title))) notes.push(` ${courseName}: no matching class in Cadence.`);
-        continue;
-      }
+      if (!course) continue;
       const uploaded = materials.filter(
         (m) => m.course_id === course.id && !m.name.startsWith(AUTO) && isStudyGuide(m.name)
       );
       const posted = posts.filter((p) => isStudyGuide(p.title));
-      if (uploaded.length + posted.length === 0) {
-        if (posts.length > 0) noGuide.push(course.name);
-        continue;
-      }
-
       const memoryKey = `cadence_match_${uid}_${course.id}`;
       const memory = readMemory(memoryKey);
       const remember = () => window.localStorage.setItem(memoryKey, JSON.stringify(memory));
@@ -681,38 +675,20 @@ async function checkClassFiles(params: {
       }
       await flush();
       remember();
-
-      const saved = files.flatMap((f) => memory.verdicts[f.id] ?? []);
-      const unsorted = saved.filter((v) => v.topics.length === 0).length;
-      const links = posts.filter((p) => p.hasOther).length;
-      notes.push(
-        ` ${course.name}: ${topics.length} topics${topics.length > 0 && topics.length <= 10 ? ` (${topics.join("; ")})` : ""}, ${saved.length} of ${files.length} files saved` +
-          (unsorted > 0 ? ` (${unsorted} unsorted)` : "") +
-          (links > 0 ? `; ${links} posts have links or videos that aren't opened.` : ".")
-      );
-      const covered = new Set(saved.flatMap((v) => v.topics));
-      const missing = topics.filter((_, i) => !covered.has(i));
-      if (missing.length > 0) notes.push(` ${course.name}: nothing sorted under ${missing.slice(0, 5).join(", ")}.`);
     } catch (err) {
-      const why = err instanceof Error ? ` ${err.message}` : "";
-      notes.push(` ${courseName}: stopped early, so sync again to continue.${why}`);
+      stoppedEarly = err instanceof Error ? ` ${err.message}` : "";
     }
   }
   setSyncProgress("");
   recordMissing(uid, courses, classFiles, reasons);
 
-  const groups = new Map<string, string[]>();
-  for (const { course, name, why } of skipped) {
-    const group = `${course} skipped (${why})`;
-    groups.set(group, [...(groups.get(group) ?? []), name]);
-  }
-
-  return [
-    ...notes,
-    aiOff ? ` Gemini wasn't available (${aiOff}) Your files were still checked.` : "",
-    noGuide.length > 0 ? ` No study guide found in: ${listNames(noGuide)}.` : "",
-    blocked ? " Some Drive files were blocked: allow Drive access and check the Drive API is on." : "",
-    ...Array.from(groups, ([group, names]) => ` ${group}, ${names.length}: ${listNames(names)}.`),
-    " Class file check finished.",
+  // The details are on the test screen's missing files list, so this stays short.
+  const unread = skipped.length;
+  const problems = [
+    stoppedEarly === null ? "" : ` Some class files didn't finish, so tap Sync again.${stoppedEarly}`,
+    aiOff ? " The AI wasn't available, so tap Sync again later." : "",
+    blocked ? " Google Drive blocked some files: tap Sync and allow Drive access." : "",
+    unread > 0 ? ` ${unread} ${unread === 1 ? "item" : "items"} couldn't be read (see Missing files on your test screen).` : "",
   ].join("");
+  return problems || " Class files are ready.";
 }

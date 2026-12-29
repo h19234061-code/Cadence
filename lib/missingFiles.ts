@@ -50,7 +50,7 @@ function write(uid: string, courseId: string, record: MissingRecord) {
   try {
     window.localStorage.setItem(keyFor(uid, courseId), JSON.stringify(record));
   } catch {
-    // Storage is blocked or full; the Sync banner still names the skipped files.
+    // Storage is blocked or full; the Sync banner still says how many were skipped.
     return;
   }
   window.dispatchEvent(new Event(EVENT));

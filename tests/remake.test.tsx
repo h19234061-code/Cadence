@@ -70,6 +70,25 @@ describe("swapping cards", () => {
   });
 });
 
+it("sorts leftover files with the AI by itself, once", async () => {
+  saved.cards = [];
+  saved.plan = { topics: [{ id: "t0", name: "Petroleum" }], placed: {}, carded: { f: "h" } };
+  const ask = vi.fn(async () => new Response(JSON.stringify({ matches: [{ id: "f", topics: [0] }] })));
+  vi.stubGlobal("fetch", ask);
+  const screenFor = () => (
+    <TestPlan uid="u" testId="e" testDay="2027-01-21" courseId="c" today="2026-12-29" geminiKey="k" cards={[]}
+      onAdded={() => {}} onChanged={() => {}} onDeleted={() => {}} />
+  );
+  render(screenFor());
+  await waitFor(() => expect(saved.plan).toMatchObject({ placed: { f: "t0" }, tried: ["f:h:1"] }));
+  cleanup();
+  render(screenFor());
+  await screen.findAllByText(/Petroleum/);
+  await new Promise((done) => setTimeout(done, 50));
+  expect(ask).toHaveBeenCalledTimes(1);
+  saved.plan = {};
+});
+
 it("remakes unchecked cards from the button and counts the rejected ones", async () => {
   const old = card("1", "Name CH4");
   saved.cards = [old];
