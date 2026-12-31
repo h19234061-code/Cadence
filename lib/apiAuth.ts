@@ -116,5 +116,19 @@ export async function requireUser(request: Request): Promise<ApiUser> {
     throw new ApiError(503, "Couldn't check your invitation just now. Try again shortly.", invite?.status === 403 ? "NOT_CONFIGURED" : "AUTH_UNAVAILABLE");
   }
 
+  // A deleted Firebase Auth account can leave an already-issued ID token valid for a
+  // short time. The immutable Firestore tombstone closes that gap immediately.
+  const revocation = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/revokedUsers/${encodeURIComponent(claims.sub)}`,
+    { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(8_000) }
+  ).catch(() => null);
+  if (revocation?.ok) {
+    throw new ApiError(403, "This account has been deleted and its access has been revoked.", "ACCOUNT_REVOKED");
+  }
+  if (revocation?.status !== 404) {
+    console.error("Account revocation check failed. Are the current firestore.rules published?", revocation?.status ?? "no answer");
+    throw new ApiError(503, "Couldn't verify account access just now. Try again shortly.", "AUTH_UNAVAILABLE");
+  }
+
   return { uid: claims.sub, token, projectId, email };
 }
