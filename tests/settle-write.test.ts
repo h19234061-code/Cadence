@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("settleWrite", () => {
-  let writes: typeof import("../settleWrite");
+  let writes: typeof import("../lib/settleWrite");
 
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.resetModules();
-    writes = await import("../settleWrite");
+    writes = await import("../lib/settleWrite");
   });
 
   afterEach(() => {
