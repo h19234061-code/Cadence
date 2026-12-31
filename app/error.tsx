@@ -20,7 +20,7 @@ export default function Error({
       <p className="font-mono text-xs tracking-[0.2em] text-zinc-500">SOMETHING WENT WRONG</p>
       <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">This page could not load.</h1>
       <p role="alert" className="mt-2 text-sm leading-relaxed text-zinc-400">
-        Your saved study data hasn't been intentionally changed. Try loading the page again.
+        Your saved study data has not been intentionally changed. Try loading the page again.
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-3">
         <button
