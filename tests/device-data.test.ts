@@ -110,6 +110,20 @@ describe("signing out", () => {
     expect(store.clear).toHaveBeenCalledOnce();
   });
 
+  it("fails closed when safe cross-tab locking is unavailable", async () => {
+    Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
+    lib.requestJob("signout", alice);
+    const d = deps();
+    expect(await lib.runJob(d, true)).toMatchObject({
+      type: "failed",
+      message: expect.stringContaining("cross-tab locking"),
+    });
+    expect(d.signOut).not.toHaveBeenCalled();
+    expect(store.terminate).not.toHaveBeenCalled();
+    expect(localStorage.getItem("cadence_mock_alice_t")).toBe("answers");
+    expect(lib.rawJob()).not.toBeNull();
+  });
+
   it("does not wipe anything when sign-out fails, and keeps the job for a retry", async () => {
     lib.requestJob("signout", alice);
     const d = deps({ signOut: vi.fn(async () => Promise.reject(new Error("no"))) });
