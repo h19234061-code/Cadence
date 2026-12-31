@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 
 const hasEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
@@ -94,6 +94,24 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
 
     const tooManyFields = Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`field${i}`, i]));
     await assertFails(setDoc(doc(aliceDb, "users/alice/settings/too_many_fields"), tooManyFields));
+  });
+
+  it("allows a user to create a permanent revocation marker, then blocks their data", async () => {
+    const aliceDb = testEnv.authenticatedContext("alice", { email: "alice@example.com", email_verified: true }).firestore();
+    const marker = doc(aliceDb, "revokedUsers/alice");
+    await assertSucceeds(setDoc(doc(aliceDb, "users/alice/courses/a"), { title: "Chemistry" }));
+    await assertSucceeds(setDoc(marker, { revokedAt: serverTimestamp() }));
+    await assertSucceeds(getDoc(marker));
+    await assertFails(getDoc(doc(aliceDb, "users/alice/courses/a")));
+    await assertFails(setDoc(doc(aliceDb, "users/alice/courses/b"), { title: "Biology" }));
+    await assertFails(deleteDoc(marker));
+    await assertFails(setDoc(marker, { revokedAt: serverTimestamp() }));
+  });
+
+  it("does not let another user inspect or create a revocation marker", async () => {
+    const bobDb = testEnv.authenticatedContext("bob", { email: "bob@example.com", email_verified: true }).firestore();
+    await assertFails(getDoc(doc(bobDb, "revokedUsers/alice")));
+    await assertFails(setDoc(doc(bobDb, "revokedUsers/alice"), { revokedAt: serverTimestamp() }));
   });
 
   it("denies unauthenticated access and non-user root paths", async () => {
