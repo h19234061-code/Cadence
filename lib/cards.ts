@@ -213,6 +213,18 @@ export function dueCards(cards: StudyCard[], today: string, limit = 25): StudyCa
     .slice(0, limit);
 }
 
+
+/** Explains why a due card was selected, so prioritisation is transparent to the learner. */
+export function reviewReason(card: StudyCard, today: string): string {
+  if (card.mark === "RED") return "This topic is marked as weak, so it is being revisited sooner.";
+  if (card.last === "MISSED") return "You missed this recently. Recalling it again helps repair that gap.";
+  if (card.last === "PARTLY") return "Your last answer was incomplete, so this card returns sooner.";
+  if ((card.learning?.difficulty ?? 0) >= 7) return "This has been a difficult card, so it receives extra review priority.";
+  const daysLate = Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${card.due}T00:00:00Z`)) / 86_400_000));
+  if (daysLate > 0) return `This review is ${daysLate} day${daysLate === 1 ? "" : "s"} overdue.`;
+  return "This card is due for spaced recall to strengthen long-term memory.";
+}
+
 /** Keeps only complete cards from what the AI sent, without repeats. */
 export function cleanCards(value: unknown, existing: string[] = []): CardContent[] {
   const seen = new Set(existing.map((q) => q.trim().toLowerCase()));
