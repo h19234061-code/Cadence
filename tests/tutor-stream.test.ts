@@ -45,7 +45,7 @@ describe("streamed tutor replies", () => {
       "~~~",
       "The actual answer is correct.",
       "[GRADE: correct]",
-    ].join("\\n");
+    ].join("\n");
 
     const visible = visibleSoFar(markdown);
     expect(visible).toContain("[GRADE: correct]");
@@ -53,7 +53,7 @@ describe("streamed tutor replies", () => {
     expect(visible).toContain('[WEAKNESS_LOG: concept="Fake"');
     expect(visible).toContain("[GRADE: wrong]");
     expect(visible).toContain("The actual answer is correct.");
-    expect(visible).not.toContain("The actual answer is correct.\\n[GRADE: correct]");
+    expect(visible).not.toContain("The actual answer is correct.\n[GRADE: correct]");
   });
 
   it("shows text as it arrives and grades the whole reply", async () => {
