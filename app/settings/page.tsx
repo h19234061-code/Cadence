@@ -420,10 +420,10 @@ export default function SettingsPage() {
         </section>
       ) : null}
 
+      {user ? <MoodleConnect uid={user.uid} /> : null}
+
       {user ? (
-        <>
-          <MoodleConnect uid={user.uid} />
-          <section className={sectionClass}>
+        <section className={sectionClass}>
           <h2 className="text-sm font-semibold text-white">What Sync skips</h2>
           <p className="mt-1 text-xs text-zinc-400">
             Sync skips any calendar or event whose name has one of these as a whole word. Put one word
@@ -524,8 +524,7 @@ export default function SettingsPage() {
                   >
                     Forget them
                   </button>
-                  </>
-      ) : null}
+                ) : null}
               </div>
             </>
           )}
