@@ -139,7 +139,7 @@ export async function fetchMoodleCourses(
   );
   if (!Array.isArray(data)) throw new MoodleError("Moodle returned an unexpected course list.");
   return data.flatMap((item): MoodleCourse[] => {
-    if (!isRecord(item) || !Number.isSafeInteger(item.id) || typeof item.fullname !== "string") return [];
+    if (!isRecord(item) || !Number.isSafeInteger(item.id) || (item.id as number) <= 0 || typeof item.fullname !== "string" || !item.fullname.trim()) return [];
     return [{
       id: item.id as number,
       fullname: item.fullname,
@@ -170,9 +170,9 @@ export async function fetchMoodleAssignments(
 
   const assignments: MoodleAssignment[] = [];
   for (const course of data.courses) {
-    if (!isRecord(course) || !Array.isArray(course.assignments)) continue;
+    if (!isRecord(course) || !Number.isSafeInteger(course.id) || (course.id as number) <= 0 || !Array.isArray(course.assignments)) continue;
     for (const item of course.assignments) {
-      if (!isRecord(item) || !Number.isSafeInteger(item.id) || typeof item.name !== "string") continue;
+      if (!isRecord(item) || !Number.isSafeInteger(item.id) || (item.id as number) <= 0 || typeof item.name !== "string" || !item.name.trim()) continue;
       assignments.push({
         id: item.id as number,
         course: Number.isSafeInteger(course.id) ? course.id as number : 0,

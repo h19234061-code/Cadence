@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
+import { MoodleConnect } from "@/components/MoodleConnect";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { reauthenticateForDeletion } from "@/lib/firebase";
 import { requestJob, signInMark } from "@/lib/deviceData";
@@ -418,6 +419,8 @@ export default function SettingsPage() {
           </p>
         </section>
       ) : null}
+
+      {user ? <MoodleConnect uid={user.uid} /> : null}
 
       {user ? (
         <section className={sectionClass}>
