@@ -138,12 +138,14 @@ export async function shrinkPhoto(file: File): Promise<File> {
   canvas.width = Math.round(image.width * scale);
   canvas.height = Math.round(image.height * scale);
   const context = canvas.getContext("2d");
-  if (context) {
-    // JPEG has no transparency, so see-through areas would turn black and hide dark writing.
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (!context) {
+    image.close();
+    return file;
   }
+  // JPEG has no transparency, so see-through areas would turn black and hide dark writing.
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
   image.close();
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85));
   return blob ? new File([blob], file.name.replace(/\.(gif|bmp)$/i, ".jpg"), { type: "image/jpeg" }) : file;
