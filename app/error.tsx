@@ -18,7 +18,7 @@ export default function Error({
   return (
     <main className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center px-5 text-center">
       <p className="font-mono text-xs tracking-[0.2em] text-zinc-500">SOMETHING WENT WRONG</p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">This page couldn't load.</h1>
+      <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">This page could not load.</h1>
       <p role="alert" className="mt-2 text-sm leading-relaxed text-zinc-400">
         Your saved study data hasn't been intentionally changed. Try loading the page again.
       </p>
