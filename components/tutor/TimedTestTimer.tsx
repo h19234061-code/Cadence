@@ -158,7 +158,7 @@ export function TimedTestTimer({
           </select>
           <button
             type="button"
-            disabled={disabled || !ready}
+            disabled={disabled || readyKey !== storageKey}
             onClick={start}
             className="rounded-md bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
           >
