@@ -85,6 +85,17 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
     await assertFails(deleteDoc(doc(bobDb, "users/alice/vaultIndex/f1")));
   });
 
+  it("allows only known user collections and bounds document field maps", async () => {
+    const aliceDb = testEnv.authenticatedContext("alice", { email: "alice@example.com", email_verified: true }).firestore();
+
+    await assertSucceeds(setDoc(doc(aliceDb, "users/alice/settings/study_profile"), { profile: "standard" }));
+    await assertSucceeds(setDoc(doc(aliceDb, "users/alice/materials/m1/chunks/000"), { index: 0, data: "abc" }));
+    await assertFails(setDoc(doc(aliceDb, "users/alice/unknown_collection/x"), { value: true }));
+
+    const tooManyFields = Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`field${i}`, i]));
+    await assertFails(setDoc(doc(aliceDb, "users/alice/settings/too_many_fields"), tooManyFields));
+  });
+
   it("denies unauthenticated access and non-user root paths", async () => {
     const anonDb = testEnv.unauthenticatedContext().firestore();
     const aliceDb = testEnv.authenticatedContext("alice", { email: "alice@example.com", email_verified: true }).firestore();
