@@ -401,7 +401,7 @@ export function parseTutorResponse(
 ): ParsedTutorResponse {
   const startLevel = Math.min(6, Math.max(1, fallbackLevel));
   const yellowCardMatches = [...rawText.matchAll(/(?:^|\r?\n)[ \t]*\[YELLOW CARD(?:[ \t]*[—–-][ \t]*([^\]\r\n]+))?\][ \t]*(?=\r?\n|$)/gi)];
-  const yellowCardMatch = yellowCardMatches.length === 1 ? yellowCardMatches[0] : null;
+  const yellowCardMatch = yellowCardMatches[0] ?? null;
   const tags = [...rawText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
   // Only one grade marker, on the final non-empty line, is authoritative. A marker
   // quoted or echoed from study material must never advance or reset mastery progress.
