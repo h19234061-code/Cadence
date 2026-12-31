@@ -79,7 +79,9 @@ export function fakeGoogle() {
       if (state.inviteStatus) return new Response("{}", { status: state.inviteStatus });
       return new Response("{}", { status: state.invites.has(decodeURIComponent(invite)) ? 200 : 404 });
     }
-    const revoked = /\\/documents\\/revokedUsers\\/(.+)$/.exec(url)?.[1];
+    const revokedPrefix = "/documents/revokedUsers/";
+    const revokedAt = url.lastIndexOf(revokedPrefix);
+    const revoked = revokedAt >= 0 ? url.slice(revokedAt + revokedPrefix.length).split("?")[0] : "";
     if (revoked) {
       if (state.revocationStatus) return new Response("{}", { status: state.revocationStatus });
       return new Response("{}", { status: state.revokedUsers.has(decodeURIComponent(revoked)) ? 200 : 404 });
