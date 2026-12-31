@@ -138,6 +138,6 @@ it("returns to the app with a message when server deletion fails", async () => {
   act(() => requestJob("delete", { uid: "alice", mark: "t1" }));
   await tick();
   expect(screen.getByText("The app")).toBeTruthy();
-  expect(screen.getByRole("status").textContent).toContain("delete everything");
+  expect(screen.getByRole("status").textContent).toContain("delete your account data");
   expect(fake.auth.currentUser).not.toBeNull();
 });
