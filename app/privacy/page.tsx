@@ -19,11 +19,11 @@ const sections = [
   },
   {
     title: "What Cadence doesn't do",
-    body: "It has no ads, it doesn't sell or share your data, and it doesn't include analytics or tracking tools. Like any website, the company that hosts it may keep basic request logs.",
+    body: "Cadence has no ads and does not sell your personal information. Google services process data when needed to provide sign-in, Calendar/Classroom/Drive sync, Firebase storage and Gemini AI. Cadence does not add advertising trackers or analytics tools. The hosting provider may keep basic request logs.",
   },
   {
     title: "Your choices",
-    body: "In Settings, \"Delete my data\" erases everything Cadence stores about you and removes your sign-in. You can also take back Cadence's access to your Google account at any time at myaccount.google.com/permissions.",
+    body: "In Settings, \"Delete my data\" removes your study records in Cadence, this browser's local Cadence copy and your Firebase sign-in. Separate AI request-limit counters and the owner's invitation record are retained. It does not erase copies already downloaded to other devices or any provider backups. The owner can remove your invitation to block future access. You can also revoke Cadence's access to your Google account at myaccount.google.com/permissions.",
   },
   {
     title: "Questions",
