@@ -35,8 +35,6 @@ export interface StudyCard extends CardContent {
   learning?: AdaptiveReviewState;
 }
 
-const MAX_GAP = 14;
-
 export function plusDays(day: string, days: number): string {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
