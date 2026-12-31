@@ -164,7 +164,7 @@ export function MoodleSyncPanel({ uid }: MoodleSyncPanelProps) {
       <h2 className="text-sm font-semibold text-white">Moodle</h2>
       <p className="mt-1 text-xs leading-relaxed text-zinc-400">
         Connect a Moodle site to preview enrolled courses and import assignments into your study plan.
-        Your token stays in this page's memory and is not saved by Cadence. It is sent directly to Moodle.
+        Your token stays in this page&apos;s memory and is not saved by Cadence. It is sent directly to Moodle.
       </p>
       <div className="mt-4 space-y-3">
         <div>
