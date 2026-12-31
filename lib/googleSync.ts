@@ -340,23 +340,30 @@ async function mapLimit<T, R>(items: T[], work: (item: T) => Promise<R>): Promis
 // ----------------------------------------------------------------- classroom
 
 /** Reads every page of a Classroom list. `ok` is false when any page fails. */
-async function googleList<T>(
+export async function googleList<T>(
   url: string,
   key: string,
   token: string
 ): Promise<{ items: T[]; ok: boolean }> {
   const items: T[] = [];
   let page = "";
+  let complete = false;
   for (let n = 0; n < 20; n += 1) {
     const join = url.includes("?") ? "&" : "?";
     const res = await googleGet(page ? `${url}${join}pageToken=${encodeURIComponent(page)}` : url, token);
     if (!res.ok) return { items, ok: false };
     const data = (await res.json()) as Record<string, unknown>;
-    items.push(...((data[key] as T[] | undefined) ?? []));
+    const pageItems = data[key];
+    if (pageItems !== undefined && !Array.isArray(pageItems)) return { items, ok: false };
+    if (Array.isArray(pageItems)) items.push(...(pageItems as T[]));
     page = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
-    if (!page) break;
+    if (!page) {
+      complete = true;
+      break;
+    }
   }
-  return { items, ok: true };
+  // A page cap must not make a truncated list look like a complete sync.
+  return { items, ok: complete };
 }
 
 /** IDs of coursework in this class that the student already turned in. */
