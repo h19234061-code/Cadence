@@ -152,13 +152,18 @@ describe("invitations", () => {
     expect(gemini.calls).not.toHaveBeenCalled();
   });
 
-  it.each([403, 500])("fails closed when the account revocation check returns %s", async (status) => {
-    google.revocationStatus = status;
-    const response = await cards(request(marking, as()));
-    expect(response.status).toBe(503);
-    expect((await response.json()).code).toBe("AUTH_UNAVAILABLE");
-    expect(gemini.calls).not.toHaveBeenCalled();
-  });
+  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])(
+    "fails closed when the account revocation check returns %s",
+    async (status, code) => {
+      google.revocationStatus = status;
+      const response = await cards(request(marking, as()));
+      expect(response.status).toBe(503);
+      const data = await response.json();
+      expect(data.code).toBe(code);
+      if (status === 403) expect(data.error).toMatch(/Firestore rules may not be published/i);
+      expect(gemini.calls).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])(
     "fails closed when the live invitation check returns %s",
@@ -166,7 +171,9 @@ describe("invitations", () => {
       google.inviteStatus = status;
       const response = await cards(request(marking, as()));
       expect(response.status).toBe(503);
-      expect((await response.json()).code).toBe(code);
+      const data = await response.json();
+      expect(data.code).toBe(code);
+      if (status === 403) expect(data.error).toMatch(/Firestore rules may not be published/i);
       expect(gemini.calls).not.toHaveBeenCalled();
     }
   );
