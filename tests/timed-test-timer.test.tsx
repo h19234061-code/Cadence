@@ -58,7 +58,7 @@ describe("timed practice test timer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
     view.rerender(<TimedTestTimer sessionId="session-d" resetSignal={1} onStart={onStart} />);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
     expect(screen.queryByTestId("timed-test-countdown")).toBeNull();
   });
 });
