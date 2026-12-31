@@ -352,11 +352,21 @@ export async function googleList<T>(
     const join = url.includes("?") ? "&" : "?";
     const res = await googleGet(page ? `${url}${join}pageToken=${encodeURIComponent(page)}` : url, token);
     if (!res.ok) return { items, ok: false };
-    const data = (await res.json()) as Record<string, unknown>;
-    const pageItems = data[key];
-    if (pageItems !== undefined && !Array.isArray(pageItems)) return { items, ok: false };
-    if (Array.isArray(pageItems)) items.push(...(pageItems as T[]));
-    page = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
+    let data: unknown;
+    try {
+      data = await res.json();
+    } catch {
+      return { items, ok: false };
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return { items, ok: false };
+    const pageData = data as Record<string, unknown>;
+    const pageItems = pageData[key];
+    if (!Array.isArray(pageItems)) return { items, ok: false };
+    items.push(...(pageItems as T[]));
+    if (pageData.nextPageToken !== undefined && typeof pageData.nextPageToken !== "string") {
+      return { items, ok: false };
+    }
+    page = typeof pageData.nextPageToken === "string" ? pageData.nextPageToken : "";
     if (!page) {
       complete = true;
       break;
