@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { joinMaterialChunks } from "@/lib/materials";
+import { base64ByteLength, joinMaterialChunks } from "@/lib/materials";
 
 describe("joinMaterialChunks", () => {
   it("joins complete chunks in their expected order, not query order", () => {
@@ -32,5 +32,20 @@ describe("joinMaterialChunks", () => {
   it("rejects invalid expected chunk counts", () => {
     expect(() => joinMaterialChunks([], 0)).toThrow("file looks incomplete");
     expect(() => joinMaterialChunks([], 1.5)).toThrow("file looks incomplete");
+  });
+});
+
+describe("base64ByteLength", () => {
+  it("returns exact byte counts for valid Base64 with each padding length", () => {
+    expect(base64ByteLength("YQ==")).toBe(1);
+    expect(base64ByteLength("YWI=")).toBe(2);
+    expect(base64ByteLength("YWJj")).toBe(3);
+    expect(base64ByteLength("")).toBeNull();
+  });
+
+  it("rejects malformed alphabet, padding and incomplete groups", () => {
+    for (const value of ["YQ=", "YQ===", "Y Q==", "YQ==\n", "!!!!", "YWJj====", "abc"]) {
+      expect(base64ByteLength(value)).toBeNull();
+    }
   });
 });
