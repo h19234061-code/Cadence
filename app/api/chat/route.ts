@@ -129,9 +129,9 @@ export async function POST(request: Request) {
     activeMode: chat.activeMode,
     currentLevel,
     currentStreak,
-    stageName: chat.stageName,
   });
   const studentContext = buildGemContextMessage({
+    stageName: chat.stageName,
     notesText: chat.notesText,
     weaknessLogs: chat.weaknessLogs,
   });
