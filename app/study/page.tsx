@@ -10,7 +10,7 @@ import { fetchMaterials, loadMaterialFile, type MaterialRecord } from "@/lib/mat
 import { addCards, deleteCard, fetchCards, saveCard } from "@/lib/cardStore";
 import { readKind } from "@/lib/studyStyle";
 import { hasSource } from "@/lib/makeCards";
-import { cleanCards, dueCards, reviewCard, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
+import { cleanCards, dueCards, reviewCard, reviewReason, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
 import { upcomingTests } from "@/lib/testPlan";
 import TestPlan from "@/app/study/TestPlan";
 import { aiFetch } from "@/lib/apiClient";
@@ -235,6 +235,7 @@ export default function StudyPage() {
       {card ? (
         <div className={`${BOX} space-y-3`}>
           <p className="text-xs text-zinc-400">{queue.length} left</p>
+          <p className="text-xs text-zinc-500">{reviewReason(card, today)}</p>
           <p className="text-base text-white">{card.question}</p>
           <textarea className={INPUT} rows={4} placeholder="Answer from memory" value={typed} onChange={(e) => setTyped(e.target.value)} />
           {!shown ? (
