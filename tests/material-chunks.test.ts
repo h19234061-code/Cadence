@@ -4,29 +4,35 @@ import { base64ByteLength, joinMaterialChunks } from "@/lib/materials";
 describe("joinMaterialChunks", () => {
   it("joins complete chunks in their expected order, not query order", () => {
     expect(joinMaterialChunks([
-      { id: "001", index: 1, data: "second" },
-      { id: "000", index: 0, data: "first" },
-    ], 2)).toBe("firstsecond");
+      { id: "001", index: 1, data: "ZGVm" },
+      { id: "000", index: 0, data: "YWJj" },
+    ], 2, 6)).toBe("YWJjZGVm");
   });
 
   it("rejects a missing chunk even when the stored count is otherwise plausible", () => {
     expect(() => joinMaterialChunks([
-      { id: "000", index: 0, data: "first" },
-      { id: "002", index: 2, data: "third" },
+      { id: "000", index: 0, data: "YWJj" },
+      { id: "002", index: 2, data: "Z2hp" },
     ], 2)).toThrow("file looks incomplete");
   });
 
   it("rejects duplicate or unexpected chunk IDs", () => {
     expect(() => joinMaterialChunks([
-      { id: "000", index: 0, data: "first" },
-      { id: "000", index: 1, data: "second" },
+      { id: "000", index: 0, data: "YWJj" },
+      { id: "000", index: 1, data: "ZGVm" },
     ], 2)).toThrow("file looks incomplete");
   });
 
   it("rejects mismatched indexes, empty chunks and non-string data", () => {
-    expect(() => joinMaterialChunks([{ id: "000", index: 1, data: "x" }], 1)).toThrow("file looks incomplete");
+    expect(() => joinMaterialChunks([{ id: "000", index: 1, data: "YWJj" }], 1)).toThrow("file looks incomplete");
     expect(() => joinMaterialChunks([{ id: "000", index: 0, data: "" }], 1)).toThrow("file looks incomplete");
     expect(() => joinMaterialChunks([{ id: "000", index: 0, data: 123 }], 1)).toThrow("file looks incomplete");
+  });
+
+
+  it("rejects invalid Base64 payloads and byte counts even when chunk structure is complete", () => {
+    expect(() => joinMaterialChunks([{ id: "000", index: 0, data: "YWJ!" }], 1)).toThrow("file looks incomplete");
+    expect(() => joinMaterialChunks([{ id: "000", index: 0, data: "YWJj" }], 1, 5)).toThrow("file looks incomplete");
   });
 
   it("rejects invalid expected chunk counts", () => {
