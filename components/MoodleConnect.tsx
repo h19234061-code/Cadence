@@ -24,7 +24,11 @@ function courseIdForMoodle(id: number): string {
 function dueDateFor(timestamp: number | undefined): string {
   if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) return "";
   const date = new Date(timestamp * 1000);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+  if (Number.isNaN(date.getTime())) return "";
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 /**
@@ -116,7 +120,11 @@ export function MoodleConnect({ uid }: MoodleConnectProps) {
         imported += 1;
       }
 
-      setMessage(`Imported ${imported} Moodle assignment${imported === 1 ? "" : "s"}.${skipped ? ` Skipped ${skipped} already-imported or invalid item${skipped === 1 ? "" : "s"}.` : ""}`);
+      setMessage(
+        imported === 0 && skipped === 0
+          ? "Connected successfully. There are no Moodle assignments to import."
+          : `Imported ${imported} Moodle assignment${imported === 1 ? "" : "s"}.${skipped ? ` Skipped ${skipped} already-imported or invalid item${skipped === 1 ? "" : "s"}.` : ""}`
+      );
       setToken("");
     } catch (err) {
       setError(
