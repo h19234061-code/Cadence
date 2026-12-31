@@ -117,6 +117,16 @@ function cleanName(name: string, fallback: string): string {
   return trimmed || fallback;
 }
 
+/** Returns the decoded byte length of canonical standard Base64, or null when malformed. */
+export function base64ByteLength(data: string): number | null {
+  if (!data || data.length % 4 !== 0) return null;
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data)) {
+    return null;
+  }
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return (data.length / 4) * 3 - padding;
+}
+
 /** Re-saves a large photo as a smaller JPEG. Other files come back unchanged. */
 export async function shrinkPhoto(file: File): Promise<File> {
   // Gemini doesn't read GIF or BMP, so those are converted whatever their size.
@@ -128,12 +138,14 @@ export async function shrinkPhoto(file: File): Promise<File> {
   canvas.width = Math.round(image.width * scale);
   canvas.height = Math.round(image.height * scale);
   const context = canvas.getContext("2d");
-  if (context) {
-    // JPEG has no transparency, so see-through areas would turn black and hide dark writing.
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (!context) {
+    image.close();
+    return file;
   }
+  // JPEG has no transparency, so see-through areas would turn black and hide dark writing.
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
   image.close();
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85));
   return blob ? new File([blob], file.name.replace(/\.(gif|bmp)$/i, ".jpg"), { type: "image/jpeg" }) : file;
@@ -151,20 +163,52 @@ export async function fetchMaterials(uid: string, courseId?: string, cached = fa
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+const INCOMPLETE_FILE_MESSAGE = "That file looks incomplete. Delete it and upload it again.";
+
+/**
+ * Joins stored chunks only when every expected chunk is present, correctly indexed and non-empty.
+ * Checking count alone can silently accept duplicate/malformed indexes and corrupt the file.
+ */
+export function joinMaterialChunks(
+  chunks: Array<{ id: string; index?: unknown; data?: unknown }>,
+  expectedCount: number,
+  expectedByteLength?: number
+): string {
+  if (!Number.isSafeInteger(expectedCount) || expectedCount < 1 || chunks.length !== expectedCount) {
+    throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
+  }
+
+  const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
+  const pieces: string[] = [];
+  for (let index = 0; index < expectedCount; index += 1) {
+    const chunk = byId.get(String(index).padStart(3, "0"));
+    if (!chunk || chunk.index !== index || typeof chunk.data !== "string" || chunk.data.length === 0) {
+      throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
+    }
+    pieces.push(chunk.data);
+  }
+  const joined = pieces.join("");
+  const actualByteLength = base64ByteLength(joined);
+  if (
+    actualByteLength === null ||
+    (expectedByteLength !== undefined && actualByteLength !== expectedByteLength)
+  ) {
+    throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
+  }
+  return joined;
+}
+
 /** Loads a saved file and returns it as base64, ready to send to the tutor. */
 export async function loadMaterialFile(uid: string, material: MaterialRecord): Promise<string> {
   const firestore = requireDb();
   const snap = await getDocs(
     collection(firestore, "users", uid, "materials", material.id, "chunks")
   );
-  const pieces = snap.docs
-    .map((d) => d.data() as { index?: number; data?: string })
-    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-    .map((p) => p.data ?? "");
-  if (pieces.length !== material.chunk_count) {
-    throw new MaterialError("That file looks incomplete. Delete it and upload it again.");
-  }
-  return pieces.join("");
+  return joinMaterialChunks(
+    snap.docs.map((d) => ({ ...(d.data() as { index?: unknown; data?: unknown }), id: d.id })),
+    material.chunk_count,
+    material.size_bytes
+  );
 }
 
 // ------------------------------------------------------------------- writing
@@ -179,11 +223,14 @@ export async function saveFileMaterial(params: {
   dataBase64: string;
 }): Promise<MaterialRecord> {
   const firestore = requireDb();
-  if (!params.dataBase64) {
-    throw new MaterialError("That file is empty.");
+  if (!Number.isSafeInteger(params.sizeBytes) || params.sizeBytes <= 0 || !params.dataBase64) {
+    throw new MaterialError("That file is empty or has invalid size information.");
   }
   if (params.sizeBytes > MATERIAL_MAX_FILE_BYTES) {
     throw new MaterialError("That file is over 2.5 MB. Try fewer pages or a smaller file.");
+  }
+  if (base64ByteLength(params.dataBase64) !== params.sizeBytes) {
+    throw new MaterialError("That file couldn't be read correctly. Please upload it again.");
   }
   const existing = await fetchMaterials(params.uid);
   if (usedBytes(existing) + params.sizeBytes > MATERIAL_TOTAL_LIMIT_BYTES) {
