@@ -532,9 +532,9 @@ export default function SettingsPage() {
         <section className={sectionClass}>
           <h2 className="text-sm font-semibold text-white">Your data</h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Delete everything Cadence stores about you: classes, deadlines, your plan, tutor chats,
-            and your mistake log. It also removes your sign-in. Unfinished study-session and mock-exam drafts in this browser are
-            deleted too. This can&rsquo;t be undone.
+            Delete your study data: classes, deadlines, your plan, tutor chats, mistake logs, saved materials
+            and cards. It also removes this browser&rsquo;s Cadence copy and your sign-in. The small usage
+            counters used to enforce AI request limits are stored separately and are not removed. This can&rsquo;t be undone.
           </p>
           {confirmDelete ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
