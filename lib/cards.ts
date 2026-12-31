@@ -1,8 +1,8 @@
+import { scheduleAdaptiveReview, type AdaptiveReviewState } from "@/lib/adaptiveReview";
+
 export type CardGrade = "GOT" | "PARTLY" | "MISSED";
 
 export type TopicMark = "RED" | "YELLOW" | "GREEN";
-
-import { scheduleAdaptiveReview, type AdaptiveReviewState } from "@/lib/adaptiveReview";
 
 export interface CardContent {
   question: string;
