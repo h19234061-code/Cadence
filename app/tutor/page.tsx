@@ -170,7 +170,7 @@ function TutorWorkspaceInner() {
       ? selectionOverride.mode
       : modeParam ?? sessionState.loadedMode ?? "MASTERY_LADDER";
   // URL parameters and persisted values must not bypass the Level 5 mode lock.
-  const activeMode: TutorMode = isTutorModeUnlocked(requestedMode, currentLevel)
+  const activeMode: TutorMode = isTutorModeUnlocked(requestedMode, sessionState.level)
     ? requestedMode
     : "MASTERY_LADDER";
 
