@@ -169,7 +169,8 @@ const INCOMPLETE_FILE_MESSAGE = "That file looks incomplete. Delete it and uploa
  */
 export function joinMaterialChunks(
   chunks: Array<{ id: string; index?: unknown; data?: unknown }>,
-  expectedCount: number
+  expectedCount: number,
+  expectedByteLength?: number
 ): string {
   if (!Number.isSafeInteger(expectedCount) || expectedCount < 1 || chunks.length !== expectedCount) {
     throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
@@ -184,7 +185,15 @@ export function joinMaterialChunks(
     }
     pieces.push(chunk.data);
   }
-  return pieces.join("");
+  const joined = pieces.join("");
+  const actualByteLength = base64ByteLength(joined);
+  if (
+    actualByteLength === null ||
+    (expectedByteLength !== undefined && actualByteLength !== expectedByteLength)
+  ) {
+    throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
+  }
+  return joined;
 }
 
 /** Loads a saved file and returns it as base64, ready to send to the tutor. */
@@ -195,7 +204,8 @@ export async function loadMaterialFile(uid: string, material: MaterialRecord): P
   );
   return joinMaterialChunks(
     snap.docs.map((d) => ({ ...(d.data() as { index?: unknown; data?: unknown }), id: d.id })),
-    material.chunk_count
+    material.chunk_count,
+    material.size_bytes
   );
 }
 
