@@ -189,7 +189,7 @@ Every Gem operates inside **Cadence** and MUST adhere to these shared behavioral
    * Whenever a mistake is diagnosed, emit a structured weakness entry tag (`[WEAKNESS_LOG: concept="..." | mistake="..." | hook="..."]`) on its own line so the app can auto-save it to `weakness_logs`. The parser accepts only standalone, single-line metadata tags, stores at most eight weakness entries per reply, and bounds each field's length.
 4. **Post-Level 5 Modes:**
    * Once the student reaches/clears **Level 5**, unlock and support four specialized modes:
-     * **Full Timed Practice Test:** Multi-question simulated assessment covering all target topics, mixed difficulty, a suggested time budget, and a graded breakdown at the end. The tutor chat currently provides time guidance rather than running a built-in countdown.
+     * **Full Timed Practice Test:** Multi-question simulated assessment covering all target topics, mixed difficulty, a selectable 10–60 minute countdown, and a graded breakdown at the end. The countdown starts when the student requests test generation, survives reloads in the same tab through `sessionStorage`, and displays a time-up prompt; students submit their completed answers for grading. It is a client-side timer, not a server-enforced exam lock, and does not synchronize across tabs or devices.
      * **Feynman Teach-Back:** Ask the student to explain a core concept or derivation in plain, simple language as if teaching a peer; grade clarity, completeness, and accuracy, and probe any gaps.
      * **Speed Sprint:** Rapid-fire short questions focused on accuracy under brisk pacing; track clean streaks and response accuracy.
      * **Weakness Recovery:** Pull directly from the student's logged `weakness_logs` concepts and run targeted remediation + verification drills until each weak spot is solid.
@@ -417,6 +417,7 @@ Actual pages: `/` (dashboard), `/study`, `/tutor`, `/vault`, `/materials`, `/dea
   * Allows uploading notes/PDFs/images/text or attaching/editing study notes (`uploaded_notes_url` / `notes_text`) for the linked deadline or session so the Gem grounds questions in the student's actual class material.
 * **Center Pane — Conversational Tutoring Stream:**
   * Renders messages from `chat_sessions.messages_json`, highlights `[YELLOW CARD]` notices cleanly, and provides a composer input + quick-action buttons (e.g., "I'm stuck — give a hint", "Submit for grading").
+  * In Full Timed Practice Test mode, shows a selectable 10–60 minute countdown that starts when test generation is requested, survives same-tab reloads, and clearly indicates when time is up.
   * Includes a **"Reset / New Test"** wipe button  that clears/archives the current chat session (`messages_json = []`, `current_level = 1`, `current_streak = 0`, or starts a fresh practice test run) after confirmation.
 * **Right Sidebar — Auto-Saving Weakness Log:**
   * Live list of `weakness_logs` for the active course/deadline (`concept`, `mistake_explanation`, `memory_hook`).

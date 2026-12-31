@@ -47,6 +47,7 @@ import {
   type UploadToSave,
 } from "@/components/tutor/NotesUploadPanel";
 import { WeaknessSidebar } from "@/components/tutor/WeaknessSidebar";
+import { clearTimedTestTimer, TimedTestTimer } from "@/components/tutor/TimedTestTimer";
 import {
   addWeaknessLogs,
   fetchChatSession,
@@ -150,6 +151,7 @@ function TutorWorkspaceInner() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [autoSaveToast, setAutoSaveToast] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"chat" | "notes" | "weakness">("chat");
+  const [timerResetSignal, setTimerResetSignal] = useState(0);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   // Set at once, so a second tap (or "Drill this concept") can't start a parallel send.
@@ -506,6 +508,14 @@ function TutorWorkspaceInner() {
     }
   };
 
+  const startTimedPracticeTest = (durationMinutes: number) => {
+    setMobilePane("chat");
+    void sendMessageToGem(
+      `Generate a full practice test using my attached and saved study materials. The strict time limit is ${durationMinutes} minutes. Present all questions at once with clear marks and instructions, do not include answers or hints, and wait for me to submit my completed responses before grading.`,
+      "TIMED_PRACTICE_TEST"
+    );
+  };
+
   const handleMarkMissionDone = async () => {
     if (!user || !taskIdParam) return;
     setMarkingDone(true);
@@ -653,6 +663,8 @@ function TutorWorkspaceInner() {
           notesText,
         });
       }
+      clearTimedTestTimer(sessionId);
+      setTimerResetSignal((value) => value + 1);
       setAutoSaveToast("Session reset. Back to Level 1.");
     } catch (err) {
       setErrorBanner(
@@ -916,6 +928,14 @@ function TutorWorkspaceInner() {
             </button>
           ))}
         </div>
+        {activeMode === "TIMED_PRACTICE_TEST" ? (
+          <TimedTestTimer
+            sessionId={sessionId}
+            resetSignal={timerResetSignal}
+            disabled={loadingSession || sending || !geminiKey}
+            onStart={startTimedPracticeTest}
+          />
+        ) : null}
       </div>
 
       {taskIdParam ? (
