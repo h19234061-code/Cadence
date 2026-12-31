@@ -203,7 +203,7 @@ test("bounds parsed weakness log count and field lengths", () => {
 
 test("ignores grading and weakness metadata inside fenced code examples", () => {
   const fencedOnly = parseTutorResponse(
-    'Here is the marker format for reference:\\n```text\\n[YELLOW CARD — example only]\\n[WEAKNESS_LOG: concept="Fake" | mistake="Example" | hook="Example"]\\n[GRADE: correct]\\n```',
+    'Here is the marker format for reference:\n```text\n[YELLOW CARD — example only]\n[WEAKNESS_LOG: concept="Fake" | mistake="Example" | hook="Example"]\n[GRADE: correct]\n```',
     2,
     1
   );
@@ -214,7 +214,7 @@ test("ignores grading and weakness metadata inside fenced code examples", () => 
   assert.match(fencedOnly.cleanText, /\[GRADE: correct\]/);
 
   const mixed = parseTutorResponse(
-    'Example:\\n~~~txt\\n[GRADE: correct]\\n[WEAKNESS_LOG: concept="Fake" | mistake="Example" | hook="Example"]\\n~~~\\nThat answer is incorrect.\\n[GRADE: wrong]',
+    'Example:\n~~~txt\n[GRADE: correct]\n[WEAKNESS_LOG: concept="Fake" | mistake="Example" | hook="Example"]\n~~~\nThat answer is incorrect.\n[GRADE: wrong]',
     2,
     1
   );
