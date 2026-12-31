@@ -87,7 +87,7 @@ export async function moodleRequest<T>(
   });
   for (const [key, value] of Object.entries(params)) {
     if (Array.isArray(value)) {
-      value.forEach((item, index) => body.set(`${key}[${index}]`, String(item)));
+      value.forEach((item, index) => body.set(`${key.endsWith('[]') ? key.slice(0, -2) : key}[${index}]`, String(item)));
     } else {
       body.set(key, String(value));
     }
