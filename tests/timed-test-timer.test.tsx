@@ -30,7 +30,7 @@ describe("timed practice test timer", () => {
     fireEvent.change(screen.getByLabelText("Time limit"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
 
-    act(() => vi.advanceTimersByTime(9 * 60_000 + 1000));
+    act(() => vi.advanceTimersByTime(9 * 60_000 + 59_000));
     expect(screen.getByTestId("timed-test-countdown").textContent).toBe("00:01");
 
     act(() => vi.advanceTimersByTime(1000));
