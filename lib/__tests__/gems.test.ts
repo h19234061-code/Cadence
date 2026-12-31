@@ -4,6 +4,8 @@ import {
   buildGemContextMessage,
   buildGemSystemInstruction,
   GEMS,
+  isTutorMode,
+  isTutorModeUnlocked,
   parseTutorResponse,
 } from "../gems.ts";
 
@@ -230,4 +232,19 @@ test("requires a grade marker to stay on one line", () => {
   assert.equal(parsed.level, 2);
   assert.equal(parsed.streak, 1);
   assert.match(parsed.cleanText, /\[GRADE:/);
+});
+
+test("validates tutor mode URL values and enforces the Level 5 unlock", () => {
+  assert.equal(isTutorMode("MASTERY_LADDER"), true);
+  assert.equal(isTutorMode("WEAKNESS_RECOVERY"), true);
+  assert.equal(isTutorMode("ADMIN"), false);
+  assert.equal(isTutorMode(null), false);
+
+  assert.equal(isTutorModeUnlocked("MASTERY_LADDER", 1), true);
+  assert.equal(isTutorModeUnlocked("COLD_REVIEW", 1), true);
+  assert.equal(isTutorModeUnlocked("WEAKNESS_RECOVERY", 1), true);
+  assert.equal(isTutorModeUnlocked("TIMED_PRACTICE_TEST", 4), false);
+  assert.equal(isTutorModeUnlocked("FEYNMAN_TEACH_BACK", 4), false);
+  assert.equal(isTutorModeUnlocked("SPEED_SPRINT", 4), false);
+  assert.equal(isTutorModeUnlocked("TIMED_PRACTICE_TEST", 5), true);
 });
