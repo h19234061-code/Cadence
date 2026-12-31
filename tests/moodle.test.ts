@@ -44,6 +44,13 @@ describe("moodleRequest", () => {
     expect(String(url)).not.toContain("secret-token");
   });
 
+  it("refuses redirects so the token cannot be forwarded to another host", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("redirect mode is error"));
+    await expect(moodleRequest("https://school.example.edu", "secret-token", "core_webservice_get_site_info", {}, fetcher))
+      .rejects.toThrow("Couldn't reach Moodle");
+    expect(fetcher.mock.calls[0][1]?.redirect).toBe("error");
+  });
+
   it("surfaces Moodle API errors without exposing the token", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ exception: "invalid_parameter_exception", message: "Invalid token" }), { status: 200 })
