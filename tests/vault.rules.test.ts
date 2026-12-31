@@ -91,6 +91,8 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
     await assertSucceeds(setDoc(doc(aliceDb, "users/alice/settings/study_profile"), { profile: "standard" }));
     await assertSucceeds(setDoc(doc(aliceDb, "users/alice/materials/m1/chunks/000"), { index: 0, data: "abc" }));
     await assertFails(setDoc(doc(aliceDb, "users/alice/unknown_collection/x"), { value: true }));
+    await assertFails(setDoc(doc(aliceDb, "users/alice/courses/c1/hidden/secret"), { value: true }));
+    await assertFails(setDoc(doc(aliceDb, "users/alice/materials/m1/hidden/secret"), { value: true }));
 
     const tooManyFields = Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`field${i}`, i]));
     await assertFails(setDoc(doc(aliceDb, "users/alice/settings/too_many_fields"), tooManyFields));
