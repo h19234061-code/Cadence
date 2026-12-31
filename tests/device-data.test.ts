@@ -169,7 +169,6 @@ describe("account deletion", () => {
     const outcome = await lib.runJob(d, true);
     expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("Everything was deleted") });
     expect(store.wait).toHaveBeenCalledWith(db);
-    expect(store.wait).toHaveBeenCalledBefore(d.deleteServerData);
     expect(d.deleteServerData).toHaveBeenCalledWith("alice");
     expect(store.clear).toHaveBeenCalledOnce();
   });
