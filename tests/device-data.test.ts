@@ -24,6 +24,7 @@ function deps(over: Partial<Deps> = {}) {
     currentSession: async () => signedIn,
     signOut: vi.fn(async () => void (signedIn = null)),
     deleteServerData: vi.fn(async () => {}),
+    revokeAccount: vi.fn(async () => {}),
     deleteAuthUser: vi.fn(async () => void (signedIn = null)),
     confirmLoss: vi.fn(async () => false),
     ...over,
@@ -181,9 +182,11 @@ describe("account deletion", () => {
     lib.requestJob("delete", alice);
     const d = deps();
     const outcome = await lib.runJob(d, true);
-    expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("Everything was deleted") });
+    expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("access was revoked") });
     expect(store.wait).toHaveBeenCalledWith(db);
     expect(d.deleteServerData).toHaveBeenCalledWith("alice");
+    expect(d.revokeAccount).toHaveBeenCalledWith("alice");
+    expect(d.revokeAccount.mock.invocationCallOrder[0]).toBeLessThan(d.deleteAuthUser.mock.invocationCallOrder[0]);
     expect(store.clear).toHaveBeenCalledOnce();
   });
 
@@ -197,6 +200,7 @@ describe("account deletion", () => {
     expect(await result).toEqual({ type: "cancelled" });
     expect(d.confirmLoss).toHaveBeenCalledOnce();
     expect(d.deleteServerData).not.toHaveBeenCalled();
+    expect(d.revokeAccount).not.toHaveBeenCalled();
     expect(d.deleteAuthUser).not.toHaveBeenCalled();
     expect(d.signOut).not.toHaveBeenCalled();
     expect(store.terminate).not.toHaveBeenCalled();
@@ -213,6 +217,7 @@ describe("account deletion", () => {
     expect((await result).type).toBe("done");
     expect(d.confirmLoss).toHaveBeenCalledOnce();
     expect(d.deleteServerData).toHaveBeenCalledWith("alice");
+    expect(d.revokeAccount).toHaveBeenCalledOnce();
     expect(d.deleteAuthUser).toHaveBeenCalledOnce();
   });
 
@@ -221,6 +226,7 @@ describe("account deletion", () => {
     const d = deps({ deleteAuthUser: vi.fn(async () => Promise.reject(new Error("no"))) });
     const outcome = await lib.runJob(d, true);
     expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("couldn't be removed") });
+    expect(d.revokeAccount).toHaveBeenCalledOnce();
     expect(d.signOut).toHaveBeenCalledOnce();
   });
 
@@ -229,17 +235,41 @@ describe("account deletion", () => {
     const d = deps({ deleteServerData: vi.fn(async () => Promise.reject(new Error("offline"))) });
     expect((await lib.runJob(d, true)).type).toBe("failed");
     expect(lib.rawJob()).toBeNull();
+    expect(d.revokeAccount).not.toHaveBeenCalled();
+    expect(d.deleteAuthUser).not.toHaveBeenCalled();
     expect(d.signOut).not.toHaveBeenCalled();
     expect(store.clear).not.toHaveBeenCalled();
   });
 
-  it("after an interruption, clears the browser without repeating server deletion", async () => {
+  it("resumes interrupted cloud deletion when the same session is still active", async () => {
     lib.requestJob("delete", alice);
     const d = deps();
     const outcome = await lib.runJob(d, false);
-    expect(d.deleteServerData).not.toHaveBeenCalled();
-    expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("may be incomplete") });
+    expect(d.deleteServerData).toHaveBeenCalledWith("alice");
+    expect(d.revokeAccount).toHaveBeenCalledWith("alice");
+    expect(d.deleteAuthUser).toHaveBeenCalledOnce();
+    expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("access was revoked") });
     expect(localStorage.getItem("cadence_mock_alice_t")).toBeNull();
+  });
+
+  it("finishes local cleanup after revocation when the Firebase session is already gone", async () => {
+    localStorage.setItem("cadence_wipe_pending", JSON.stringify({ kind: "delete", ...alice, stage: "revoked" }));
+    const d = deps({ currentSession: async () => null });
+    const outcome = await lib.runJob(d, false);
+    expect(d.deleteServerData).not.toHaveBeenCalled();
+    expect(d.revokeAccount).not.toHaveBeenCalled();
+    expect(d.deleteAuthUser).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("access was revoked") });
+  });
+
+  it("does not remove the sign-in if installing the revocation marker fails", async () => {
+    lib.requestJob("delete", alice);
+    const d = deps({ revokeAccount: vi.fn(async () => Promise.reject(new Error("denied"))) });
+    expect((await lib.runJob(d, true)).type).toBe("failed");
+    expect(d.deleteServerData).toHaveBeenCalledOnce();
+    expect(d.deleteAuthUser).not.toHaveBeenCalled();
+    expect(d.signOut).not.toHaveBeenCalled();
+    expect(store.clear).not.toHaveBeenCalled();
   });
 });
 
