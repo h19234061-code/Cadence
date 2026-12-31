@@ -141,6 +141,25 @@ describe("invitations", () => {
     expect(gemini.calls).not.toHaveBeenCalled();
   });
 
+  it("revokes every protected API route immediately when an account tombstone exists", async () => {
+    const token = as();
+    expect((await cards(request(marking, token))).status).toBe(200);
+    google.revokedUsers.add("alice");
+    gemini.calls.mockClear();
+    const response = await cards(request(marking, token));
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("ACCOUNT_REVOKED");
+    expect(gemini.calls).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 500])("fails closed when the account revocation check returns %s", async (status) => {
+    google.revocationStatus = status;
+    const response = await cards(request(marking, as()));
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("AUTH_UNAVAILABLE");
+    expect(gemini.calls).not.toHaveBeenCalled();
+  });
+
   it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])(
     "fails closed when the live invitation check returns %s",
     async (status, code) => {
