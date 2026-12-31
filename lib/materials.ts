@@ -184,7 +184,7 @@ export async function loadMaterialFile(uid: string, material: MaterialRecord): P
     collection(firestore, "users", uid, "materials", material.id, "chunks")
   );
   return joinMaterialChunks(
-    snap.docs.map((d) => ({ id: d.id, ...(d.data() as { index?: unknown; data?: unknown }) })),
+    snap.docs.map((d) => ({ ...(d.data() as { index?: unknown; data?: unknown }), id: d.id })),
     material.chunk_count
   );
 }
