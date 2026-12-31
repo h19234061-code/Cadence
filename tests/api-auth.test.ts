@@ -144,7 +144,7 @@ describe("invitations", () => {
   it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])(
     "fails closed when the live invitation check returns %s",
     async (status, code) => {
-      google.firestoreStatus = status;
+      google.inviteStatus = status;
       const response = await cards(request(marking, as()));
       expect(response.status).toBe(503);
       expect((await response.json()).code).toBe(code);
@@ -274,8 +274,8 @@ describe("/api/access", () => {
     expect((await res.json()).error).toContain("database list");
   });
 
-  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])("stays closed when Firestore answers %s", async (status, code) => {
-    google.firestoreStatus = status;
+  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])("stays closed when the invitation check answers %s", async (status, code) => {
+    google.inviteStatus = status;
     const res = await ask();
     expect(res.status).toBe(503);
     expect((await res.json()).code).toBe(code);
