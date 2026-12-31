@@ -350,7 +350,7 @@ export function buildGemSystemInstruction(params: {
     "- End EVERY reply with exactly one line: [GRADE: correct], [GRADE: slip], [GRADE: wrong] or [GRADE: none]. It judges only the student's latest message. Use slip for a Yellow Card. Use none if they did not answer a question you asked (a greeting, their own question, a request for help, a reset).",
     "- The app calculates level and streak from that grade using the rules above, so grade honestly.",
     "- Always start your reply with the updated `[Level X | Streak: Y/Z]` header.",
-    "- If issuing a Yellow Card for a minor arithmetic, unit, or wording slip while core logic is intact, explicitly include `[YELLOW CARD]` and keep streak Y preserved.",
+    "- If issuing a Yellow Card for a minor arithmetic, unit, or wording slip while core logic is intact, put exactly one `[YELLOW CARD]` marker (with an optional short reason) on its own line and keep streak Y preserved.",
     "- If diagnosing a genuine conceptual mistake, emit `[WEAKNESS_LOG: concept=\"...\" | mistake=\"...\" | hook=\"...\"]` on its own line."
   );
 
@@ -400,7 +400,8 @@ export function parseTutorResponse(
   fallbackStreak: number
 ): ParsedTutorResponse {
   const startLevel = Math.min(6, Math.max(1, fallbackLevel));
-  const yellowCardMatch = rawText.match(/\[YELLOW CARD(?:\s*[—–-]\s*([^\]]+))?\]/i);
+  const yellowCardMatches = [...rawText.matchAll(/(?:^|\r?\n)[ \t]*\[YELLOW CARD(?:[ \t]*[—–-][ \t]*([^\]\r\n]+))?\][ \t]*(?=\r?\n|$)/gi)];
+  const yellowCardMatch = yellowCardMatches[0] ?? null;
   const tags = [...rawText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
   // Only one grade marker, on the final non-empty line, is authoritative. A marker
   // quoted or echoed from study material must never advance or reset mastery progress.
@@ -413,7 +414,7 @@ export function parseTutorResponse(
   const yellowCardReason = yellowCardMatch?.[1]?.trim() || (hasYellowCard ? "Minor slip — core logic intact, streak preserved" : null);
 
   const weaknessLogs: ParsedWeaknessTag[] = [];
-  const weaknessRegex = /\[WEAKNESS_LOG:\s*((?:"[^"]*"|[^\]"])+)\]/gi;
+  const weaknessRegex = /(?:^|\r?\n)[ \t]*\[WEAKNESS_LOG:[ \t]*((?:"[^"\r\n]*"|[^\]\r\n"])+)\][ \t]*(?=\r?\n|$)/gi;
   let match: RegExpExecArray | null;
   while ((match = weaknessRegex.exec(rawText)) !== null) {
     const body = match[1];
@@ -425,11 +426,11 @@ export function parseTutorResponse(
     const mistake = (mistakeMatch?.[1] ?? mistakeMatch?.[2] ?? mistakeMatch?.[3] ?? "").trim();
     const hook = (hookMatch?.[1] ?? hookMatch?.[2] ?? hookMatch?.[3] ?? "").trim();
 
-    if (concept && (mistake || hook)) {
+    if (concept && (mistake || hook) && weaknessLogs.length < 8) {
       weaknessLogs.push({
-        concept,
-        mistake_explanation: mistake || "Conceptual error diagnosed during tutoring.",
-        memory_hook: hook || "Review the core rule before retrying.",
+        concept: concept.slice(0, 200),
+        mistake_explanation: (mistake || "Conceptual error diagnosed during tutoring.").slice(0, 500),
+        memory_hook: (hook || "Review the core rule before retrying.").slice(0, 300),
       });
     }
   }
@@ -437,7 +438,7 @@ export function parseTutorResponse(
   const header = `[Level ${level} | Streak: ${streak}/${streakTarget}]`;
   const headerPattern = /\[\s*Level\s+\d+\s*\|\s*Streak:\s*\d+\s*\/\s*\d+\s*\]/gi;
   const body = rawText
-    .replace(/\[WEAKNESS_LOG:\s*(?:"[^"]*"|[^\]"])+\]/gi, "")
+    .replace(/(?:^|\r?\n)[ \t]*\[WEAKNESS_LOG:[ \t]*(?:"[^"\r\n]*"|[^\]\r\n"])+\][ \t]*(?=\r?\n|$)/gi, "")
     .replace(/\[GRADE:[^\]]*\]/gi, "")
     .replace(headerPattern, "")
     .replace(/\n{3,}/g, "\n\n")
