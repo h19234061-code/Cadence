@@ -45,6 +45,7 @@ export default function StudyPage() {
   const [typed, setTyped] = useState("");
   const [shown, setShown] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [suggestedGrade, setSuggestedGrade] = useState<CardGrade | null>(null);
   const [busy, setBusy] = useState(false);
   const [studying, setStudying] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -163,6 +164,7 @@ export default function StudyPage() {
     setTyped("");
     setShown(false);
     setFeedback("");
+    setSuggestedGrade(null);
   };
 
   const grade = (value: CardGrade) => {
@@ -255,6 +257,7 @@ export default function StudyPage() {
                     void run(async () => {
                       const data = await askAi({ action: "check", question: card.question, answer: card.answer, typed });
                       const label = GRADES.find(([v]) => v === data.grade)?.[1];
+                      setSuggestedGrade(data.grade ?? null);
                       setFeedback([label, data.feedback].filter(Boolean).join(": "));
                     })
                   }
@@ -280,6 +283,14 @@ export default function StudyPage() {
             <button className={BUTTON} onClick={() => { setQueue([]); clearAnswer(); }}>Stop</button>
           </div>
           {feedback && <p className="whitespace-pre-wrap text-sm text-zinc-300">{feedback}</p>}
+          {suggestedGrade && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
+              <p className="text-xs text-zinc-300">AI grade suggestion: {GRADES.find(([value]) => value === suggestedGrade)?.[1]}</p>
+              <button className={BUTTON} disabled={busy} onClick={() => grade(suggestedGrade)}>
+                Use this grade for my review schedule
+              </button>
+            </div>
+          )}
         </div>
       ) : courseId && cardsFor === courseId ? (
         <>
