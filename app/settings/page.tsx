@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
+import { MoodleSyncPanel } from "@/components/MoodleSyncPanel";
 import { reauthenticateForDeletion } from "@/lib/firebase";
 import { requestJob, signInMark } from "@/lib/deviceData";
 import { friendlyError } from "@/lib/friendlyError";
@@ -359,6 +360,8 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+
+      {user ? <MoodleSyncPanel uid={user.uid} /> : null}
 
       {user ? (
         <section className={sectionClass}>
