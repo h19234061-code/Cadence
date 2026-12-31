@@ -925,7 +925,7 @@ function TutorWorkspaceInner() {
           <TimedTestTimer
             sessionId={sessionId}
             resetSignal={timerResetSignal}
-            disabled={loadingSession || sending}
+            disabled={loadingSession || sending || !geminiKey}
             onStart={startTimedPracticeTest}
           />
         ) : null}
