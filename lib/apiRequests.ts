@@ -168,8 +168,9 @@ export function parseChat(body: Fields) {
 
   const currentLevel = Math.min(6, Math.max(1, number(body.currentLevel, "currentLevel") ?? 1));
   const requestedMode = oneOf(body.activeMode, "activeMode", MODES) ?? "MASTERY_LADDER";
-  // Enforce the same Level 5 unlock rule on the server; client-side disabled
-  // controls and URL parameters are not an authorization boundary.
+  // Defense in depth for requests that alter only the mode: the client supplies
+  // currentLevel, so this is not trusted authorization. A server-owned mastery
+  // record is required before treating post-Level-5 modes as securely locked.
   const activeMode: TutorMode =
     currentLevel < 5 && !["MASTERY_LADDER", "COLD_REVIEW", "WEAKNESS_RECOVERY"].includes(requestedMode)
       ? "MASTERY_LADDER"
