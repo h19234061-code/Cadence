@@ -400,7 +400,7 @@ export function parseTutorResponse(
   fallbackStreak: number
 ): ParsedTutorResponse {
   const startLevel = Math.min(6, Math.max(1, fallbackLevel));
-  const yellowCardMatches = [...rawText.matchAll(/(?:^|\r?\n)\s*\[YELLOW CARD(?:\s*[—–-]\s*([^\]\r\n]+))?\]\s*(?=\r?\n|$)/gi)];
+  const yellowCardMatches = [...rawText.matchAll(/(?:^|\r?\n)[ \t]*\[YELLOW CARD(?:[ \t]*[—–-][ \t]*([^\]\r\n]+))?\][ \t]*(?=\r?\n|$)/gi)];
   const yellowCardMatch = yellowCardMatches.length === 1 ? yellowCardMatches[0] : null;
   const tags = [...rawText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
   // Only one grade marker, on the final non-empty line, is authoritative. A marker
@@ -414,7 +414,7 @@ export function parseTutorResponse(
   const yellowCardReason = yellowCardMatch?.[1]?.trim() || (hasYellowCard ? "Minor slip — core logic intact, streak preserved" : null);
 
   const weaknessLogs: ParsedWeaknessTag[] = [];
-  const weaknessRegex = /(?:^|\r?\n)\s*\[WEAKNESS_LOG:\s*((?:"[^"]*"|[^\]"])+)\]\s*(?=\r?\n|$)/gi;
+  const weaknessRegex = /(?:^|\r?\n)[ \t]*\[WEAKNESS_LOG:[ \t]*((?:"[^"\r\n]*"|[^\]\r\n"])+)\][ \t]*(?=\r?\n|$)/gi;
   let match: RegExpExecArray | null;
   while ((match = weaknessRegex.exec(rawText)) !== null) {
     const body = match[1];
@@ -438,7 +438,7 @@ export function parseTutorResponse(
   const header = `[Level ${level} | Streak: ${streak}/${streakTarget}]`;
   const headerPattern = /\[\s*Level\s+\d+\s*\|\s*Streak:\s*\d+\s*\/\s*\d+\s*\]/gi;
   const body = rawText
-    .replace(/(?:^|\r?\n)\s*\[WEAKNESS_LOG:\s*(?:"[^"]*"|[^\]"])+\]\s*(?=\r?\n|$)/gi, "")
+    .replace(/(?:^|\r?\n)[ \t]*\[WEAKNESS_LOG:[ \t]*(?:"[^"\r\n]*"|[^\]\r\n"])+\][ \t]*(?=\r?\n|$)/gi, "")
     .replace(/\[GRADE:[^\]]*\]/gi, "")
     .replace(headerPattern, "")
     .replace(/\n{3,}/g, "\n\n")
