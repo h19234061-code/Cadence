@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AccessGate } from "@/components/AccessGate";
 import { AuthProvider } from "@/components/AuthProvider";
+import DeviceGate from "@/components/DeviceGate";
 import { AppShell } from "@/components/AppShell";
 import "./globals.css";
 
@@ -54,9 +55,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full overscroll-y-none bg-[#09090B] text-zinc-100 [-webkit-tap-highlight-color:transparent]">
         <AuthProvider>
+          <DeviceGate>
           <AccessGate>
             <AppShell>{children}</AppShell>
           </AccessGate>
+          </DeviceGate>
         </AuthProvider>
       </body>
     </html>

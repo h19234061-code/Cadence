@@ -6,8 +6,8 @@ import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
-import { deleteAllUserData } from "@/lib/accountData";
-import { deleteCurrentAuthUser, reauthenticateForDeletion } from "@/lib/firebase";
+import { reauthenticateForDeletion } from "@/lib/firebase";
+import { requestJob, signInMark } from "@/lib/deviceData";
 import { friendlyError } from "@/lib/friendlyError";
 import { isStudyGuide } from "@/lib/classify";
 import { deleteDeadlineAndTasks, fetchDashboardSnapshot, syncScheduleChanges } from "@/lib/firestore";
@@ -271,27 +271,8 @@ export default function SettingsPage() {
       return;
     }
 
-    try {
-      await deleteAllUserData(user.uid);
-    } catch (err) {
-      setError(friendlyError(err, "Couldn't delete everything. Please try again."));
-      setDeleting(false);
-      return;
-    }
-
-    clearGeminiKey();
-    try {
-      await deleteCurrentAuthUser();
-      setMessage("Everything was deleted, including your sign-in.");
-    } catch (err) {
-      console.error(err);
-      setMessage(
-        "Your data was deleted. Your sign-in record couldn't be removed automatically. Sign out and ask the person who runs the app to remove it."
-      );
-    } finally {
-      setConfirmDelete(false);
-      setDeleting(false);
-    }
+    // DeviceGate deletes the data with other tabs closed, then clears this browser.
+    requestJob("delete", { uid: user.uid, mark: signInMark() });
   };
 
   const sectionClass = "rounded-xl border border-[#27272A] bg-[#111114] p-5";
@@ -552,7 +533,8 @@ export default function SettingsPage() {
           <h2 className="text-sm font-semibold text-white">Your data</h2>
           <p className="mt-1 text-xs text-zinc-400">
             Delete everything Cadence stores about you: classes, deadlines, your plan, tutor chats,
-            and your mistake log. It also removes your sign-in. This can&rsquo;t be undone.
+            and your mistake log. It also removes your sign-in. Unfinished study-session and mock-exam drafts in this browser are
+            deleted too. This can&rsquo;t be undone.
           </p>
           {confirmDelete ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">

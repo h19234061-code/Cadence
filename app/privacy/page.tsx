@@ -11,7 +11,7 @@ const sections = [
   },
   {
     title: "What Cadence stores",
-    body: "Your classes, deadlines, study plan, tutor chats, and mistake log are saved in Google Firebase (Cloud Firestore) under your account, with a copy kept in this browser so it works offline. Security rules are set so each signed-in person can read and write only their own data.",
+    body: "Your classes, deadlines, study plan, tutor chats, and mistake log are saved in Google Firebase (Cloud Firestore) under your account, with a copy kept in this browser so it works offline until you sign out. Security rules are set so each signed-in person can read and write only their own data.",
   },
   {
     title: "The AI tutor",
