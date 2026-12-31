@@ -48,12 +48,12 @@ export function normaliseMoodleBaseUrl(raw: string): string {
     throw new MoodleError("Use a public HTTPS Moodle address without a username, password, query, or fragment.");
   }
 
-  let path = url.pathname.replace(/\\/+$/, "");
+  let path = url.pathname.replace(/\/+$/, "");
   if (path.endsWith("/webservice/rest/server.php")) {
     path = path.slice(0, -"/webservice/rest/server.php".length);
   }
   url.pathname = path;
-  return url.toString().replace(/\\/$/, "");
+  return url.toString().replace(/\/$/, "");
 }
 
 function endpointFor(baseUrl: string): string {
