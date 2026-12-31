@@ -23,7 +23,8 @@ vi.mock("@/lib/firebase", () => ({
   deleteCurrentAuthUser: async () => {},
 }));
 const erase = vi.hoisted(() => vi.fn(async () => 0));
-vi.mock("@/lib/accountData", () => ({ deleteAllUserData: erase }));
+const revoke = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/accountData", () => ({ deleteAllUserData: erase, revokeUserAccount: revoke }));
 
 const JOB = "cadence_wipe_pending";
 const job = JSON.stringify({ kind: "signout", uid: "alice", mark: "t1" });
@@ -124,6 +125,7 @@ it("runs an account deletion asked for in this tab", async () => {
   act(() => requestJob("delete", { uid: "alice", mark: "t1" }));
   await tick();
   expect(erase).toHaveBeenCalledWith("alice");
+  expect(revoke).toHaveBeenCalledWith("alice");
   expect(fake.auth.currentUser).toBeNull();
   expect(reload).toHaveBeenCalled();
 });
