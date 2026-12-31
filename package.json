@@ -8,6 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run test -- --maxWorkers=1 --no-file-parallelism && npx tsx --test lib/__tests__/*.ts && npm run lint && npm run typecheck && npm run build && npm run test:rules",
     "test:rules": "npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project cadence-rules-test \"npx vitest run tests/vault.rules.test.ts tests/ratelimit.rules.test.ts\""
   },
   "dependencies": {
