@@ -532,7 +532,10 @@ export async function syncGoogleCalendarAndClassroom(
     }
 
     let pageToken = "";
-    do {
+    const seenPageTokens = new Set<string>();
+    let complete = false;
+    // Bound pagination and detect a repeated token so a broken API response can't hang Sync.
+    for (let page = 0; page < 20; page += 1) {
       const eventsRes = await googleGet(
         `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
           calId
@@ -548,7 +551,7 @@ export async function syncGoogleCalendarAndClassroom(
         break;
       }
 
-      const eventsData = (await eventsRes.json()) as {
+      let eventsData: {
         nextPageToken?: string;
         items?: Array<{
           id?: string;
@@ -557,7 +560,23 @@ export async function syncGoogleCalendarAndClassroom(
           start?: { dateTime?: string; date?: string };
         }>;
       };
-      pageToken = eventsData.nextPageToken ?? "";
+      try {
+        const parsed: unknown = await eventsRes.json();
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Invalid calendar response");
+        }
+        eventsData = parsed as typeof eventsData;
+        if (
+          (eventsData.items !== undefined && !Array.isArray(eventsData.items)) ||
+          (eventsData.nextPageToken !== undefined &&
+            (typeof eventsData.nextPageToken !== "string" || !eventsData.nextPageToken))
+        ) {
+          throw new Error("Invalid calendar page");
+        }
+      } catch {
+        failed.add(calSummary || "a calendar");
+        break;
+      }
 
       for (const ev of eventsData.items ?? []) {
         const title = (ev.summary ?? "").trim();
@@ -581,7 +600,22 @@ export async function syncGoogleCalendarAndClassroom(
           skipped: shouldSkipName(title, userKeywords),
         });
       }
-    } while (pageToken);
+
+      const next = eventsData.nextPageToken ?? "";
+      if (!next) {
+        complete = true;
+        break;
+      }
+      if (seenPageTokens.has(next)) {
+        failed.add(calSummary || "a calendar");
+        break;
+      }
+      seenPageTokens.add(next);
+      pageToken = next;
+    }
+    if (!complete && !failed.has(calSummary || "a calendar")) {
+      failed.add(calSummary || "a calendar");
+    }
   });
 
   // 2. Google Classroom coursework (undated items go to the "No date yet" list)
