@@ -218,21 +218,18 @@ function within<T>(work: Promise<T>, ms: number): Promise<{ value: T } | null> {
  * a write made while waiting for an earlier one is waited for too.
  */
 async function allSaved(db: Firestore, ms = 6000): Promise<boolean> {
-  const loop = async () => {
-    const end = Date.now() + ms;
+  const end = Date.now() + ms;
+  try {
     while (Date.now() < end) {
       const started = Date.now();
-      await waitForPendingWrites(db);
+      const result = await within(waitForPendingWrites(db), end - Date.now());
+      if (!result) return false;
       if (Date.now() - started < 50) return true;
     }
-    return false;
-  };
-  try {
-    return (await within(loop(), ms))?.value === true;
   } catch (err) {
     console.error(err);
-    return false;
   }
+  return false;
 }
 
 /** One deletion at a time: a blocked one stays queued and finishes by itself. */
@@ -337,11 +334,16 @@ async function perform(job: Job, deps: JobDeps, mine: boolean): Promise<Outcome>
  * own tab lock first. `mine` is true only in the tab that asked for the job just now.
  */
 export async function runJob(deps: JobDeps, mine: boolean, tabWaitMs = 8000): Promise<Outcome> {
+  if (!navigator.locks) {
+    return {
+      type: "failed",
+      message: "This browser doesn't support the cross-tab locking needed to safely remove local data. Update your browser and try again.",
+    };
+  }
   const work = async (): Promise<Outcome> => {
     const raw = rawJob();
     if (!raw) return { type: "done" };
     const job = parseJob(raw);
-    if (!navigator.locks) return perform(job, deps, mine);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), tabWaitMs);
     try {
@@ -354,5 +356,5 @@ export async function runJob(deps: JobDeps, mine: boolean, tabWaitMs = 8000): Pr
       throw err;
     }
   };
-  return navigator.locks ? navigator.locks.request(JOB_LOCK, work) : work();
+  return navigator.locks.request(JOB_LOCK, work);
 }
