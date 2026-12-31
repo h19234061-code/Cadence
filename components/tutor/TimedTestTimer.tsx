@@ -6,6 +6,16 @@ const DURATIONS = [10, 15, 20, 30, 45, 60] as const;
 
 type SavedTimer = { startedAt: number; durationMinutes: number };
 
+const timerStorageKey = (sessionId: string) => `cadence_timed_test_${encodeURIComponent(sessionId)}`;
+
+export function clearTimedTestTimer(sessionId: string): void {
+  try {
+    window.sessionStorage.removeItem(timerStorageKey(sessionId));
+  } catch {
+    // A cleared in-memory component state is still sufficient when storage is unavailable.
+  }
+}
+
 function validTimer(value: unknown): value is SavedTimer {
   if (!value || typeof value !== "object") return false;
   const timer = value as Record<string, unknown>;
@@ -32,7 +42,7 @@ export function TimedTestTimer({
   resetSignal?: number;
   onStart: (durationMinutes: number) => void;
 }) {
-  const storageKey = `cadence_timed_test_${encodeURIComponent(sessionId)}`;
+  const storageKey = timerStorageKey(sessionId);
   const [durationMinutes, setDurationMinutes] = useState<number>(30);
   const [timer, setTimer] = useState<SavedTimer | null>(null);
   const [now, setNow] = useState(() => Date.now());
