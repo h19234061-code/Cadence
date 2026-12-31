@@ -394,18 +394,48 @@ export function buildGemContextMessage(params: {
  * Parses `[Level X | Streak: Y/Z]`, `[YELLOW CARD]`, and `[WEAKNESS_LOG: ...]` tags
  * out of a Gemini tutor response.
  */
+function maskFencedCodeBlocks(text: string): string {
+  let fenceCharacter: "`" | "~" | null = null;
+  let fenceLength = 0;
+
+  return text.split(/\r?\n/).map((line) => {
+    const fence = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
+    if (!fenceCharacter) {
+      if (fence) {
+        fenceCharacter = fence[1][0] as "`" | "~";
+        fenceLength = fence[1].length;
+        return "";
+      }
+      return line;
+    }
+
+    const closingFence = line.match(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/);
+    if (
+      closingFence &&
+      closingFence[1][0] === fenceCharacter &&
+      closingFence[1].length >= fenceLength
+    ) {
+      fenceCharacter = null;
+      fenceLength = 0;
+    }
+    return "";
+  }).join("\n");
+}
+
 export function parseTutorResponse(
   rawText: string,
   fallbackLevel: number,
   fallbackStreak: number
 ): ParsedTutorResponse {
   const startLevel = Math.min(6, Math.max(1, fallbackLevel));
-  const yellowCardMatches = [...rawText.matchAll(/(?:^|\r?\n)[ \t]*\[YELLOW CARD(?:[ \t]*[—–-][ \t]*([^\]\r\n]+))?\][ \t]*(?=\r?\n|$)/gi)];
+  // Metadata inside fenced examples is display-only, never executable tutor state.
+  const metadataText = maskFencedCodeBlocks(rawText);
+  const yellowCardMatches = [...metadataText.matchAll(/(?:^|\r?\n)[ \t]*\[YELLOW CARD(?:[ \t]*[—–-][ \t]*([^\]\r\n]+))?\][ \t]*(?=\r?\n|$)/gi)];
   const yellowCardMatch = yellowCardMatches[0] ?? null;
-  const tags = [...rawText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
+  const tags = [...metadataText.matchAll(/\[GRADE:[ \t]*(correct|slip|wrong|none)[ \t]*\]/gi)];
   // Only one grade marker, on the final non-empty line, is authoritative. A marker
   // quoted or echoed from study material must never advance or reset mastery progress.
-  const terminalGrade = /(?:^|\r?\n)\s*\[GRADE:\s*(correct|slip|wrong|none)\s*\]\s*$/.exec(rawText);
+  const terminalGrade = /(?:^|\r?\n)[ \t]*\[GRADE:[ \t]*(correct|slip|wrong|none)[ \t]*\][ \t]*$/.exec(metadataText);
   let grade = (tags.length === 1 && terminalGrade ? terminalGrade[1].toLowerCase() : "none") as AnswerGrade;
   if (grade === "correct" && yellowCardMatch) grade = "slip";
   const { level, streak } = applyGrade(startLevel, Math.max(0, fallbackStreak), grade);
@@ -416,7 +446,7 @@ export function parseTutorResponse(
   const weaknessLogs: ParsedWeaknessTag[] = [];
   const weaknessRegex = /(?:^|\r?\n)[ \t]*\[WEAKNESS_LOG:[ \t]*((?:"[^"\r\n]*"|[^\]\r\n"])+)\][ \t]*(?=\r?\n|$)/gi;
   let match: RegExpExecArray | null;
-  while ((match = weaknessRegex.exec(rawText)) !== null) {
+  while ((match = weaknessRegex.exec(metadataText)) !== null) {
     const body = match[1];
     const conceptMatch = body.match(/concept\s*=\s*(?:"([^"]*)"|'([^']*)'|([^|]+))/i);
     const mistakeMatch = body.match(/mistake\s*=\s*(?:"([^"]*)"|'([^']*)'|([^|]+))/i);
@@ -437,9 +467,17 @@ export function parseTutorResponse(
 
   const header = `[Level ${level} | Streak: ${streak}/${streakTarget}]`;
   const headerPattern = /\[\s*Level\s+\d+\s*\|\s*Streak:\s*\d+\s*\/\s*\d+\s*\]/gi;
-  const body = rawText
-    .replace(/(?:^|\r?\n)[ \t]*\[WEAKNESS_LOG:[ \t]*(?:"[^"\r\n]*"|[^\]\r\n"])+\][ \t]*(?=\r?\n|$)/gi, "")
-    .replace(/\[GRADE:[^\]]*\]/gi, "")
+  const originalLines = rawText.split(/\r?\n/);
+  const metadataLines = metadataText.split(/\r?\n/);
+  const body = originalLines
+    .filter((line, index) => {
+      const candidate = metadataLines[index] ?? "";
+      return !(
+        /^[ \t]*\[GRADE:[^\]\r\n]*\][ \t]*$/i.test(candidate) ||
+        /^[ \t]*\[WEAKNESS_LOG:[ \t]*(?:"[^"\r\n]*"|[^\]\r\n"])+\][ \t]*$/i.test(candidate)
+      );
+    })
+    .join("\n")
     .replace(headerPattern, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
