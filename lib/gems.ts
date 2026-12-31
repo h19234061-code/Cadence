@@ -303,8 +303,9 @@ export function applyGrade(level: number, streak: number, grade: AnswerGrade) {
 }
 
 /**
- * Builds the runtime system prompt combining the Gem's canonical instruction with
- * current session state, active mode, class notes, and weakness log context.
+ * Builds the trusted runtime system instruction from the Gem's canonical rules,
+ * current mastery state, and active mode. Student material is passed separately
+ * as untrusted user-turn context by buildGemContextMessage.
  */
 export function buildGemSystemInstruction(params: {
   gemName: GemName;
