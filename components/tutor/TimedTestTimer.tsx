@@ -76,7 +76,7 @@ export function TimedTestTimer({
 
   useEffect(() => {
     if (readyKey !== storageKey || !timer) return;
-    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, [readyKey, storageKey, timer]);
 
@@ -122,13 +122,14 @@ export function TimedTestTimer({
         {timer ? (
           <>
             <p
-              aria-live="polite"
+              role="timer"
+              aria-live="off"
               data-testid="timed-test-countdown"
               className={`mt-0.5 font-mono text-lg font-semibold tabular-nums ${expired ? "text-amber-300" : "text-zinc-100"}`}
             >
               {formatRemaining(remainingSeconds)}
             </p>
-            <p className="text-[11px] text-zinc-500">
+            <p role={expired ? "status" : undefined} className="text-[11px] text-zinc-500">
               {expired
                 ? "Time's up. Send your answers below for grading."
                 : `${timer.durationMinutes}-minute test in progress. The timer continues if you reload this tab.`}
