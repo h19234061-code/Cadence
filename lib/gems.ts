@@ -358,9 +358,9 @@ export function buildGemContextMessage(params: {
     .filter((item) => !item.resolved)
     .slice(0, 8)
     .map((item) => ({
-      concept: item.concept,
-      mistake: item.mistake_explanation ?? "",
-      memoryHook: item.memory_hook ?? "",
+      concept: item.concept.slice(0, 200),
+      mistake: (item.mistake_explanation ?? "").slice(0, 500),
+      memoryHook: (item.memory_hook ?? "").slice(0, 300),
     }));
   const stageName = (params.stageName ?? "").trim().slice(0, 300);
   if (!stageName && !notes && weaknesses.length === 0) return "";
