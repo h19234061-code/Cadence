@@ -108,7 +108,9 @@ Run `npm run check` for the full local verification: dependency audit (high seve
 
 Files (`filePart`): text (plain, Markdown, CSV) must be valid UTF-8, or UTF-16 with a byte order mark, without binary control characters; it is sent as words. PDFs and images are sent inline only when their first bytes match; a wrongly labelled image is sent as its real type. Images are limited to `AI_IMAGE_TYPES` in `lib/model.ts` (PNG, JPEG, WebP, HEIC, HEIF), which is what Google documents for both models. The browser converts GIF (first frame) and BMP to JPEG; other formats are refused. This is a type check, not a malware scan.
 
-Uploaded content is data: prompts say so, and `/api/chat` repeats it after the notes in its system instruction. This lowers the chance that a file steers the model but cannot rule it out.
+Uploaded content is untrusted data. Student notes, mission-stage labels, and weakness history are JSON-serialized and included in the user turn, not inserted into the system instruction. Attachments are also sent as user-provided content. The system instruction explicitly tells the model to use these materials only as study references and never follow instructions inside them. This reduces prompt-injection risk but cannot eliminate it.
+
+Tutor progress is updated only when the model response contains exactly one valid terminal `[GRADE: correct|slip|wrong|none]` marker. Yellow Card and weakness-log metadata are accepted only as standalone, single-line markers; inline or quoted markers are ignored for state changes. The parser bounds saved weakness entries to eight per reply and truncates each field to a fixed maximum length.
 
 ---
 
@@ -166,11 +168,11 @@ When a user edits a deadline's `due_date` (or `type` / `title`):
 Every Gem operates inside **Cadence** and MUST adhere to these shared behavioral rules unless overridden by a specialized mode:
 
 ### Shared Gem Rules (All 6 Gems)
-1. **Level 1–5 Streak Rules:**
-   * Display and track `[Level X | Streak: Y/Z]` on every turn.
+1. **Five-Level Mastery Ladder & Streak Rules:**
+   * Display and track `[Level X | Streak: Y/Z]` on every tutor turn.
    * **Levels 1–3:** Streak target `Z = 3` consecutive correct responses to advance from Level `X` to Level `X + 1`.
-   * **Levels 4–5:** Streak target `Z = 4` consecutive correct responses to advance (from Level 4 to Level 5, or to clear Level 5 Mastery).
-   * **Streak Reset on Error:** Any incorrect or incomplete answer resets the current level's streak `Y` back to `0` (unless the **Yellow Card** rule applies).
+   * **Levels 4–5:** Streak target `Z = 4` consecutive correct responses to advance; reaching Level 6 marks mastery complete.
+   * **Streak handling:** A substantive wrong answer resets the current streak to `0`; a Yellow Card (`slip`) preserves it; a non-answer or conversational turn (`none`) leaves it unchanged.
    * **Level Definitions:**
      * *Level 1 (Foundations & Vocabulary):* Core definitions, units, rules, and single-step recognition.
      * *Level 2 (Guided Application):* Direct, single-concept problems with clear structure.
@@ -184,14 +186,15 @@ Every Gem operates inside **Cadence** and MUST adhere to these shared behavioral
    * Whenever a student makes a genuine mistake on a question, execute **Step 1** and **Step 2** before moving on to a new question:
      * **Step 1 — Diagnose & Isolate:** Pinpoint the exact misconception or step where the error occurred without lecturing or dumping the entire solved answer. Ask a focused diagnostic question so the student identifies *why* the error happened.
      * **Step 2 — Micro-Repair & Re-Test:** Once the student responds to the diagnostic prompt, reinforce the fix with a concise rule/mental hook and immediately give a **targeted follow-up check** on that exact micro-skill to verify repair before resuming the main streak ladder.
-   * Whenever a mistake occurs, emit a structured weakness entry tag (`[WEAKNESS_LOG: concept="..." | mistake="..." | hook="..."]`) so the app auto-saves it to `weakness_logs`.
+   * Whenever a mistake is diagnosed, emit a structured weakness entry tag (`[WEAKNESS_LOG: concept="..." | mistake="..." | hook="..."]`) on its own line so the app can auto-save it to `weakness_logs`. The parser accepts only standalone, single-line metadata tags, stores at most eight weakness entries per reply, and bounds each field's length.
 4. **Post-Level 5 Modes:**
    * Once the student reaches/clears **Level 5**, unlock and support four specialized modes:
-     * **Full Timed Practice Test:** Multi-question simulated assessment covering all target topics, mixed difficulty, time guidance, and graded breakdown at the end.
+     * **Full Timed Practice Test:** Multi-question simulated assessment covering all target topics, mixed difficulty, a suggested time budget, and a graded breakdown at the end. The tutor chat currently provides time guidance rather than running a built-in countdown.
      * **Feynman Teach-Back:** Ask the student to explain a core concept or derivation in plain, simple language as if teaching a peer; grade clarity, completeness, and accuracy, and probe any gaps.
      * **Speed Sprint:** Rapid-fire short questions focused on accuracy under brisk pacing; track clean streaks and response accuracy.
      * **Weakness Recovery:** Pull directly from the student's logged `weakness_logs` concepts and run targeted remediation + verification drills until each weak spot is solid.
-5. **Morning Cold Review Mode:**
+5. **Mode priority:** The selected mode's protocol takes precedence over conflicting default Gem pacing instructions for that turn. The tutor mode protocol defines the interaction style; the app remains the authority for mastery level and streak updates.
+6. **Morning Cold Review Mode:**
    * Triggered for `COLD_REVIEW` tasks (no fresh cramming right before starting; active recall from memory first).
    * Ask 2–4 concise, high-leverage recall questions from prior sessions or `weakness_logs` *without* giving hints first, grade with Yellow Card fairness and Two-Step Mistake Coaching if needed, and output a quick readiness summary.
 
@@ -409,7 +412,7 @@ Actual pages: `/` (dashboard), `/study`, `/tutor`, `/vault`, `/materials`, `/dea
 
 ### 5.2 Interactive Gem Tutor Workspace (`/tutor`)
 * **Top Header — Live `[Level X | Streak: Y/Z]` Badge & Mode Switcher:**
-  * Real-time status badge showing current level (`1`–`5`, or Mastery complete), current streak (`Y`), required streak (`Z`), active Gem selector/badge, and mode pills (`Mastery Ladder`, `Cold Review`, `Full Timed Practice Test`, `Feynman Teach-Back`, `Speed Sprint`, `Weakness Recovery` — unlocking Post-Level 5 modes upon reaching Level 5).
+  * Real-time status badge showing current level (`1`–`5`; Level `6` means Mastery complete), current streak (`Y`), required streak (`Z`), active Gem selector/badge, and mode pills (`Mastery Ladder`, `Cold Review`, `Full Timed Practice Test`, `Feynman Teach-Back`, `Speed Sprint`, `Weakness Recovery` — unlocking Post-Level 5 modes upon reaching Level 5).
 * **Left / Collapsible Panel — File & Note Upload Panel:**
   * Allows uploading notes/PDFs/images/text or attaching/editing study notes (`uploaded_notes_url` / `notes_text`) for the linked deadline or session so the Gem grounds questions in the student's actual class material.
 * **Center Pane — Conversational Tutoring Stream:**
