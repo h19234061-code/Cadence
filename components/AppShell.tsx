@@ -63,11 +63,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [mobileMenuOpen]);
 
-  // Also close the drawer when navigation happens outside its own links.
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [pathname]);
-
   const isActiveRoute = (href: string) => {
     if (href === "/") return pathname === "/";
     return pathname === href || pathname.startsWith(`${href}/`);
@@ -257,6 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={`flex flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium transition-colors ${
                     active ? "bg-[#111114] text-zinc-100" : "text-zinc-500 hover:text-zinc-200"
