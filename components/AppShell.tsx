@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -52,6 +52,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, loading, authError, isConfigured, signIn, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Keep the mobile drawer predictable for keyboard and assistive-technology users.
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobileMenuOpen]);
 
   const isActiveRoute = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -209,6 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#27272A] text-zinc-300"
                 aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
                 aria-expanded={mobileMenuOpen}
+                aria-controls="mobile-navigation-drawer"
               >
                 {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
               </button>
@@ -216,12 +227,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           </header>
 
           {/* Mobile Drawer */}
-          {mobileMenuOpen ? (
-            <div className="border-b border-[#27272A] bg-[#09090B] p-4 lg:hidden">
-              {renderNavLinks(() => setMobileMenuOpen(false))}
-              <div className="mt-4">{settingsLink}{feedbackLink}{renderAuthPanel()}</div>
-            </div>
-          ) : null}
+          <div
+            id="mobile-navigation-drawer"
+            hidden={!mobileMenuOpen}
+            className="border-b border-[#27272A] bg-[#09090B] p-4 lg:hidden"
+          >
+            {renderNavLinks(() => setMobileMenuOpen(false))}
+            <div className="mt-4">{settingsLink}{feedbackLink}{renderAuthPanel()}</div>
+          </div>
 
           <main className="mx-auto w-full max-w-6xl flex-1 px-3.5 pt-4 pb-[calc(var(--mobile-nav-h)+1rem)] sm:px-6 sm:pt-6 lg:px-8 lg:py-8">
             {children}
@@ -239,6 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={`flex flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium transition-colors ${
                     active ? "bg-[#111114] text-zinc-100" : "text-zinc-500 hover:text-zinc-200"
