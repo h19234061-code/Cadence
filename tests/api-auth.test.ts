@@ -311,6 +311,23 @@ describe("Gemini key", () => {
   });
 });
 
+describe("security response headers", () => {
+  it("sets baseline security headers on every route", async () => {
+    const config = (await import("../next.config")).default;
+    const entries = await config.headers?.();
+    expect(entries).toHaveLength(1);
+    expect(entries?.[0].source).toBe("/:path*");
+    const headers = Object.fromEntries((entries?.[0].headers ?? []).map(({ key, value }) => [key, value]));
+    expect(headers).toMatchObject({
+      "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    });
+  });
+});
+
 describe("browser code", () => {
   it("sends every AI request through aiFetch, which adds the token", () => {
     const files = ["app", "components", "features", "lib"].flatMap((dir) =>
