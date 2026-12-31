@@ -177,7 +177,7 @@ test("accepts only standalone Yellow Card and weakness marker lines", () => {
 
 test("duplicate standalone Yellow Card markers cannot award a correct streak", () => {
   const parsed = parseTutorResponse(
-    'Your method is sound.\\n[YELLOW CARD — Minor slip]\\n[YELLOW CARD — Repeated marker]\\n[GRADE: correct]',
+    'Your method is sound.\n[YELLOW CARD — Minor slip]\n[YELLOW CARD — Repeated marker]\n[GRADE: correct]',
     2,
     1
   );
