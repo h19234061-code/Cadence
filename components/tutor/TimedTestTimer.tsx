@@ -36,11 +36,11 @@ export function TimedTestTimer({
   const [durationMinutes, setDurationMinutes] = useState<number>(30);
   const [timer, setTimer] = useState<SavedTimer | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [ready, setReady] = useState(false);
+  const [readyKey, setReadyKey] = useState<string | null>(null);
   const previousReset = useRef(resetSignal);
 
   useEffect(() => {
-    setReady(false);
+    setReadyKey(null);
     try {
       const raw = window.sessionStorage.getItem(storageKey);
       const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -50,7 +50,7 @@ export function TimedTestTimer({
       setTimer(null);
     }
     setNow(Date.now());
-    setReady(true);
+    setReadyKey(storageKey);
   }, [storageKey]);
 
   useEffect(() => {
@@ -65,20 +65,20 @@ export function TimedTestTimer({
   }, [resetSignal, storageKey]);
 
   useEffect(() => {
-    if (!ready || !timer) return;
+    if (readyKey !== storageKey || !timer) return;
     const interval = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(interval);
-  }, [ready, timer]);
+  }, [readyKey, storageKey, timer]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (readyKey !== storageKey) return;
     try {
       if (timer) window.sessionStorage.setItem(storageKey, JSON.stringify(timer));
       else window.sessionStorage.removeItem(storageKey);
     } catch {
       // Timer remains usable in memory when session storage is unavailable.
     }
-  }, [ready, storageKey, timer]);
+  }, [readyKey, storageKey, timer]);
 
   const remainingSeconds = timer
     ? Math.max(0, Math.ceil((timer.startedAt + timer.durationMinutes * 60_000 - now) / 1000))
@@ -86,7 +86,7 @@ export function TimedTestTimer({
   const expired = Boolean(timer && remainingSeconds === 0);
 
   const start = () => {
-    if (disabled || !ready || timer) return;
+    if (disabled || readyKey !== storageKey || timer) return;
     const next = { startedAt: Date.now(), durationMinutes };
     setNow(next.startedAt);
     setTimer(next);
@@ -137,7 +137,7 @@ export function TimedTestTimer({
           <select
             id="timed-test-duration"
             value={durationMinutes}
-            disabled={disabled || !ready}
+            disabled={disabled || readyKey !== storageKey}
             onChange={(event) => setDurationMinutes(Number(event.target.value))}
             className="rounded-md border border-[#3F3F46] bg-[#18181B] px-2 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-400 disabled:opacity-50"
           >
