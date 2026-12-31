@@ -100,5 +100,21 @@ export async function requireUser(request: Request): Promise<ApiUser> {
   if (claims.email_verified !== true || typeof claims.email !== "string" || !allowed.has(normaliseEmail(claims.email))) {
     throw new ApiError(403, "This account isn't invited to use Cadence.", "NOT_INVITED");
   }
-  return { uid: claims.sub, token, projectId, email: normaliseEmail(claims.email) };
+
+  const email = normaliseEmail(claims.email);
+  // Check the live invitation on every protected API request. Removing an invite therefore
+  // revokes AI/API access immediately, even while an otherwise-valid ID token is still cached.
+  const invite = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/invites/${encodeURIComponent(email)}`,
+    { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(8_000) }
+  ).catch(() => null);
+  if (invite?.status === 404) {
+    throw new ApiError(403, "Your invitation isn't finished: the owner still needs to add you to the database list.", "NOT_INVITED");
+  }
+  if (!invite?.ok) {
+    console.error("Invitation check failed. Are the current firestore.rules published?", invite?.status ?? "no answer");
+    throw new ApiError(503, "Couldn't check your invitation just now. Try again shortly.", invite?.status === 403 ? "NOT_CONFIGURED" : "AUTH_UNAVAILABLE");
+  }
+
+  return { uid: claims.sub, token, projectId, email };
 }
