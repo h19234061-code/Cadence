@@ -130,6 +130,28 @@ describe("invitations", () => {
     expect((await cards(request(marking, token))).status).toBe(403);
   });
 
+  it("revokes every protected API route when the live invite is removed", async () => {
+    const token = as();
+    expect((await cards(request(marking, token))).status).toBe(200);
+    google.invites.delete("alice@example.com");
+    gemini.calls.mockClear();
+    const response = await cards(request(marking, token));
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("NOT_INVITED");
+    expect(gemini.calls).not.toHaveBeenCalled();
+  });
+
+  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])(
+    "fails closed when the live invitation check returns %s",
+    async (status, code) => {
+      google.firestoreStatus = status;
+      const response = await cards(request(marking, as()));
+      expect(response.status).toBe(503);
+      expect((await response.json()).code).toBe(code);
+      expect(gemini.calls).not.toHaveBeenCalled();
+    }
+  );
+
   it("takes nothing about who you are from the body", async () => {
     const lie = { ...marking, email: "alice@example.com", uid: "alice" };
     expect((await cards(request(lie, as({ email: "eve@example.com", sub: "eve" })))).status).toBe(403);
