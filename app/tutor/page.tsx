@@ -64,6 +64,8 @@ import {
   getGemByName,
   getStreakTargetForLevel,
   POST_LEVEL_5_MODES,
+  isTutorMode,
+  isTutorModeUnlocked,
   type GemName,
   type TutorMode,
 } from "@/lib/gems";
@@ -88,7 +90,8 @@ function TutorWorkspaceInner() {
   const searchParams = useSearchParams();
 
   const gemParam = searchParams.get("gem");
-  const modeParam = searchParams.get("mode") as TutorMode | null;
+  const rawModeParam = searchParams.get("mode");
+  const modeParam = isTutorMode(rawModeParam) ? rawModeParam : null;
   const promptParam = searchParams.get("prompt");
   const taskIdParam = searchParams.get("taskId");
   const stageParam = searchParams.get("stage");
@@ -162,10 +165,14 @@ function TutorWorkspaceInner() {
       ? initialGem.name
       : sessionState.loadedGem ?? initialGem.name;
 
-  const activeMode: TutorMode =
+  const requestedMode: TutorMode =
     selectionOverride.key === urlKey && selectionOverride.mode
       ? selectionOverride.mode
       : modeParam ?? sessionState.loadedMode ?? "MASTERY_LADDER";
+  // URL parameters and persisted values must not bypass the Level 5 mode lock.
+  const activeMode: TutorMode = isTutorModeUnlocked(requestedMode, sessionState.level)
+    ? requestedMode
+    : "MASTERY_LADDER";
 
   const selectedGem = useMemo(() => getGemByName(selectedGemName), [selectedGemName]);
   const currentLevel = sessionState.level;
@@ -883,7 +890,7 @@ function TutorWorkspaceInner() {
             ...POST_LEVEL_5_MODES.map((m) => ({
               id: m.id as TutorMode,
               label: m.label,
-              locked: m.id !== "WEAKNESS_RECOVERY" && currentLevel < 5,
+              locked: !isTutorModeUnlocked(m.id, currentLevel),
             })),
           ].map((mode) => (
             <button

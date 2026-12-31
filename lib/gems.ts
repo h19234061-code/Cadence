@@ -41,6 +41,27 @@ export interface ParsedTutorResponse {
   weaknessLogs: ParsedWeaknessTag[];
 }
 
+/** Validates untrusted URL values before they can select a tutor protocol. */
+export function isTutorMode(value: unknown): value is TutorMode {
+  return typeof value === "string" && [
+    "MASTERY_LADDER",
+    "COLD_REVIEW",
+    "TIMED_PRACTICE_TEST",
+    "FEYNMAN_TEACH_BACK",
+    "SPEED_SPRINT",
+    "WEAKNESS_RECOVERY",
+  ].includes(value);
+}
+
+/** Post-Level-5 modes stay unavailable until the saved mastery level reaches 5. */
+export function isTutorModeUnlocked(mode: TutorMode, level: number): boolean {
+  return mode === "WEAKNESS_RECOVERY" ||
+    !(["TIMED_PRACTICE_TEST", "FEYNMAN_TEACH_BACK", "SPEED_SPRINT"] as const).includes(
+      mode as "TIMED_PRACTICE_TEST" | "FEYNMAN_TEACH_BACK" | "SPEED_SPRINT"
+    ) ||
+    level >= 5;
+}
+
 export const POST_LEVEL_5_MODES = [
   {
     id: "TIMED_PRACTICE_TEST",
