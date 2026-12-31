@@ -232,12 +232,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           </header>
 
           {/* Mobile Drawer */}
-          {mobileMenuOpen ? (
-            <div id="mobile-navigation-drawer" className="border-b border-[#27272A] bg-[#09090B] p-4 lg:hidden">
-              {renderNavLinks(() => setMobileMenuOpen(false))}
-              <div className="mt-4">{settingsLink}{feedbackLink}{renderAuthPanel()}</div>
-            </div>
-          ) : null}
+          <div
+            id="mobile-navigation-drawer"
+            hidden={!mobileMenuOpen}
+            className="border-b border-[#27272A] bg-[#09090B] p-4 lg:hidden"
+          >
+            {renderNavLinks(() => setMobileMenuOpen(false))}
+            <div className="mt-4">{settingsLink}{feedbackLink}{renderAuthPanel()}</div>
+          </div>
 
           <main className="mx-auto w-full max-w-6xl flex-1 px-3.5 pt-4 pb-[calc(var(--mobile-nav-h)+1rem)] sm:px-6 sm:pt-6 lg:px-8 lg:py-8">
             {children}
