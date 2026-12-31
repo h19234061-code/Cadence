@@ -28,6 +28,8 @@ export interface Session {
 export interface Job extends Session {
   kind: "signout" | "delete";
   note?: string;
+  /** Persisted progress makes account deletion safe to resume after a reload. */
+  stage?: "data-deleted" | "revoked";
 }
 
 export type Outcome =
@@ -43,6 +45,7 @@ export interface JobDeps {
   currentSession: () => Promise<Session | null>;
   signOut: () => Promise<void>;
   deleteServerData: (uid: string) => Promise<void>;
+  revokeAccount: (uid: string) => Promise<void>;
   deleteAuthUser: () => Promise<void>;
   /** Asked when changes may not have reached the account. True means delete them. */
   confirmLoss: () => Promise<boolean>;
@@ -92,7 +95,11 @@ export function parseJob(raw: string): Job {
   try {
     const job = JSON.parse(raw) as Partial<Job>;
     if (job && typeof job.uid === "string" && (job.kind === "signout" || job.kind === "delete")) {
-      return { ...job, mark: job.mark ?? "" } as Job;
+      return {
+        ...job,
+        mark: job.mark ?? "",
+        stage: job.stage === "data-deleted" || job.stage === "revoked" ? job.stage : undefined,
+      } as Job;
     }
   } catch {
     // An unreadable job belongs to no session, so a signed-in one is left alone.
@@ -260,7 +267,7 @@ function finish(job: Job): Outcome {
 
 const CACHE_FAILED = "The offline copy couldn't be removed, so some of your data is still in this browser.";
 
-async function perform(job: Job, deps: JobDeps, mine: boolean): Promise<Outcome> {
+async function perform(job: Job, deps: JobDeps, _mine: boolean): Promise<Outcome> {
   const session = await deps.currentSession();
   if (session && (session.uid !== job.uid || session.mark !== job.mark)) {
     store(null);
@@ -284,23 +291,35 @@ async function perform(job: Job, deps: JobDeps, mine: boolean): Promise<Outcome>
 
   let current = job;
   if (job.kind === "delete") {
-    let note = "Account deletion was interrupted and may be incomplete. Sign in and delete the account again.";
-    if (mine) {
+    let note: string;
+    if (session) {
       try {
+        // Repeating these steps is safe: deleteAllUserData skips once the tombstone exists,
+        // and revokeAccount is idempotent. This lets a same-session job resume after reload.
         await deps.deleteServerData(job.uid);
+        store({ ...job, stage: "data-deleted" });
+        await deps.revokeAccount(job.uid);
+        store({ ...job, stage: "revoked" });
       } catch (err) {
         console.error(err);
         store(null);
-        return { type: "failed", message: "Couldn't delete everything. Please try again." };
+        requestedHere = false;
+        return { type: "failed", message: "Couldn't finish deleting your account data or revoking access. Please sign in and try again." };
       }
-      note = "Everything was deleted, including your sign-in.";
+      note = "Your study data was deleted and access was revoked.";
       try {
         await deps.deleteAuthUser();
       } catch (err) {
         console.error(err);
         note =
-          "Your data was deleted. Your sign-in record couldn't be removed automatically. Ask the person who runs the app to remove it.";
+          "Your study data was deleted and access was revoked, but the Firebase sign-in couldn't be removed automatically. Ask the app owner to remove the sign-in record.";
       }
+    } else if (job.stage === "revoked") {
+      note =
+        "Your study data was deleted and access was revoked. The browser copy was removed. If a Firebase sign-in still exists, ask the app owner to remove it.";
+    } else {
+      note =
+        "Account deletion was interrupted before server-side access was fully revoked. This browser's copy was removed, but some server data may remain. Sign in again and retry deletion, or ask the app owner to finish it.";
     }
     current = { ...job, kind: "signout", note };
     store(current);
