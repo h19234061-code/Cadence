@@ -41,7 +41,7 @@ export function visibleSoFar(raw: string): string {
       .replace(/\[[\sA-Za-z_]{0,12}$/, "");
   });
 
-  return lines.join("\\n").replace(/\n{3,}/g, "\n\n").trim();
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Reads a streamed reply, reporting the text so far, and returns the graded result. */
