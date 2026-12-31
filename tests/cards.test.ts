@@ -55,3 +55,34 @@ describe("checked cards", () => {
     expect(reviewCard(card, "GOT", "2027-01-10", "2027-01-21").due).toBe("2027-01-20");
   });
 });
+
+
+describe("adaptive review history", () => {
+  it("grows intervals after successful recall and records difficulty", () => {
+    const first = reviewCard(card, "GOT", "2026-12-31");
+    expect(first.learning).toMatchObject({ successfulReviews: 1, lastGrade: "GOT", lastReviewed: "2026-12-31" });
+    expect(first.interval_days).toBe(2);
+
+    const second = reviewCard(first, "GOT", "2027-01-02");
+    expect(second.interval_days).toBe(5);
+    expect(second.learning?.successfulReviews).toBe(2);
+    expect(second.learning?.difficulty).toBeLessThan(first.learning!.difficulty);
+  });
+
+  it("makes repeated failures harder and brings them back tomorrow", () => {
+    const first = reviewCard(card, "MISSED", "2026-12-31");
+    const second = reviewCard(first, "MISSED", "2027-01-01");
+    expect(first.due).toBe("2027-01-01");
+    expect(second.due).toBe("2027-01-02");
+    expect(second.learning?.lapses).toBe(2);
+    expect(second.learning?.difficulty).toBeGreaterThan(first.learning!.difficulty);
+    expect(second.learning?.successfulReviews).toBe(0);
+  });
+
+  it("does not reward same-day repetition with a longer interval", () => {
+    const first = reviewCard(card, "GOT", "2026-12-31");
+    const repeated = reviewCard(first, "GOT", "2026-12-31");
+    expect(repeated.interval_days).toBe(first.interval_days);
+    expect(repeated.due).toBe(first.due);
+  });
+});
