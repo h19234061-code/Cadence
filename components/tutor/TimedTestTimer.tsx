@@ -50,17 +50,19 @@ export function TimedTestTimer({
   const previousReset = useRef(resetSignal);
 
   useEffect(() => {
-    setReadyKey(null);
-    try {
-      const raw = window.sessionStorage.getItem(storageKey);
-      const parsed: unknown = raw ? JSON.parse(raw) : null;
-      setTimer(validTimer(parsed) ? parsed : null);
-      if (raw && !validTimer(parsed)) window.sessionStorage.removeItem(storageKey);
-    } catch {
-      setTimer(null);
-    }
-    setNow(Date.now());
-    setReadyKey(storageKey);
+    const timeout = window.setTimeout(() => {
+      try {
+        const raw = window.sessionStorage.getItem(storageKey);
+        const parsed: unknown = raw ? JSON.parse(raw) : null;
+        setTimer(validTimer(parsed) ? parsed : null);
+        if (raw && !validTimer(parsed)) window.sessionStorage.removeItem(storageKey);
+      } catch {
+        setTimer(null);
+      }
+      setNow(Date.now());
+      setReadyKey(storageKey);
+    }, 0);
+    return () => window.clearTimeout(timeout);
   }, [storageKey]);
 
   useEffect(() => {
