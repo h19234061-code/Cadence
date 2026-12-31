@@ -1,4 +1,4 @@
-import { collection, getDocs, writeBatch, type DocumentReference } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, serverTimestamp, setDoc, writeBatch, type DocumentReference } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
 // Everything Cadence stores for a person lives under users/{uid}/<these collections>.
@@ -24,6 +24,12 @@ export async function deleteAllUserData(uid: string): Promise<number> {
   if (!firestore) {
     throw new Error("Cloud Firestore is not configured.");
   }
+
+  // A prior interrupted deletion may already have installed the revocation tombstone.
+  // In that case the user's remaining access is intentionally blocked and there is no data
+  // left for this client to enumerate.
+  const revocation = await getDoc(doc(firestore, "revokedUsers", uid));
+  if (revocation.exists()) return 0;
 
   let removed = 0;
   const deleteRefs = async (refs: DocumentReference[]) => {
@@ -64,4 +70,16 @@ export async function deleteAllUserData(uid: string): Promise<number> {
     await deleteRefs(snap.docs.map((d) => d.ref));
   }
   return removed;
+}
+
+
+/** Installs an immutable tombstone so already-issued ID tokens cannot regain access. */
+export async function revokeUserAccount(uid: string): Promise<void> {
+  const firestore = db;
+  if (!firestore) throw new Error("Cloud Firestore is not configured.");
+  const ref = doc(firestore, "revokedUsers", uid);
+  const existing = await getDoc(ref);
+  if (!existing.exists()) {
+    await setDoc(ref, { revokedAt: serverTimestamp() });
+  }
 }

@@ -54,8 +54,11 @@ export function fakeGoogle() {
   const state = {
     counters,
     firestoreStatus: 0,
+    inviteStatus: 0,
+    revocationStatus: 0,
     tokensSeen: [] as string[],
     invites: new Set(["alice@example.com", "bob@example.com"]),
+    revokedUsers: new Set<string>(),
     keys: { k1: pem(pair) } as Record<string, string>,
     keyFetches: 0,
     /** What Google's key list looks like after it adds a key. */
@@ -70,10 +73,20 @@ export function fakeGoogle() {
     }
     if (!url.startsWith("https://firestore.googleapis.com/")) throw new Error(`Unexpected request: ${url}`);
     state.tokensSeen.push(new Headers(init.headers).get("authorization") ?? "");
-    if (state.firestoreStatus) return new Response("{}", { status: state.firestoreStatus });
 
     const invite = /\/documents\/invites\/(.+)$/.exec(url)?.[1];
-    if (invite) return new Response("{}", { status: state.invites.has(decodeURIComponent(invite)) ? 200 : 404 });
+    if (invite) {
+      if (state.inviteStatus) return new Response("{}", { status: state.inviteStatus });
+      return new Response("{}", { status: state.invites.has(decodeURIComponent(invite)) ? 200 : 404 });
+    }
+    const revokedPrefix = "/documents/revokedUsers/";
+    const revokedAt = url.lastIndexOf(revokedPrefix);
+    const revoked = revokedAt >= 0 ? url.slice(revokedAt + revokedPrefix.length).split("?")[0] : "";
+    if (revoked) {
+      if (state.revocationStatus) return new Response("{}", { status: state.revocationStatus });
+      return new Response("{}", { status: state.revokedUsers.has(decodeURIComponent(revoked)) ? 200 : 404 });
+    }
+    if (state.firestoreStatus) return new Response("{}", { status: state.firestoreStatus });
     if (!url.endsWith(":commit")) {
       const doc = counters.get(url.slice(url.indexOf("projects/")));
       if (!doc) return new Response("{}", { status: 404 });

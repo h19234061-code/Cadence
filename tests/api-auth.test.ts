@@ -130,6 +130,47 @@ describe("invitations", () => {
     expect((await cards(request(marking, token))).status).toBe(403);
   });
 
+  it("revokes every protected API route when the live invite is removed", async () => {
+    const token = as();
+    expect((await cards(request(marking, token))).status).toBe(200);
+    google.invites.delete("alice@example.com");
+    gemini.calls.mockClear();
+    const response = await cards(request(marking, token));
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("NOT_INVITED");
+    expect(gemini.calls).not.toHaveBeenCalled();
+  });
+
+  it("revokes every protected API route immediately when an account tombstone exists", async () => {
+    const token = as();
+    expect((await cards(request(marking, token))).status).toBe(200);
+    google.revokedUsers.add("alice");
+    gemini.calls.mockClear();
+    const response = await cards(request(marking, token));
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("ACCOUNT_REVOKED");
+    expect(gemini.calls).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 500])("fails closed when the account revocation check returns %s", async (status) => {
+    google.revocationStatus = status;
+    const response = await cards(request(marking, as()));
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("AUTH_UNAVAILABLE");
+    expect(gemini.calls).not.toHaveBeenCalled();
+  });
+
+  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])(
+    "fails closed when the live invitation check returns %s",
+    async (status, code) => {
+      google.inviteStatus = status;
+      const response = await cards(request(marking, as()));
+      expect(response.status).toBe(503);
+      expect((await response.json()).code).toBe(code);
+      expect(gemini.calls).not.toHaveBeenCalled();
+    }
+  );
+
   it("takes nothing about who you are from the body", async () => {
     const lie = { ...marking, email: "alice@example.com", uid: "alice" };
     expect((await cards(request(lie, as({ email: "eve@example.com", sub: "eve" })))).status).toBe(403);
@@ -252,8 +293,8 @@ describe("/api/access", () => {
     expect((await res.json()).error).toContain("database list");
   });
 
-  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])("stays closed when Firestore answers %s", async (status, code) => {
-    google.firestoreStatus = status;
+  it.each([[403, "NOT_CONFIGURED"], [500, "AUTH_UNAVAILABLE"]])("stays closed when the invitation check answers %s", async (status, code) => {
+    google.inviteStatus = status;
     const res = await ask();
     expect(res.status).toBe(503);
     expect((await res.json()).code).toBe(code);
@@ -286,6 +327,23 @@ describe("Gemini key", () => {
     expect(res.status).toBe(401);
     if (route === chat) expect((await res.json()).code).toBe("INVALID_KEY");
     expect(google.counters.size).toBe(0);
+  });
+});
+
+describe("security response headers", () => {
+  it("sets baseline security headers on every route", async () => {
+    const config = (await import("../next.config")).default;
+    const entries = await config.headers?.();
+    expect(entries).toHaveLength(1);
+    expect(entries?.[0].source).toBe("/:path*");
+    const headers = Object.fromEntries((entries?.[0].headers ?? []).map(({ key, value }) => [key, value]));
+    expect(headers).toMatchObject({
+      "Strict-Transport-Security": "max-age=31536000",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    });
   });
 });
 

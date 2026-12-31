@@ -10,8 +10,9 @@ import {
   type ReactNode,
 } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { auth, isFirebaseConfigured, signInWithGoogle, signOutUser } from "@/lib/firebase";
+import { auth, isFirebaseConfigured, signInWithGoogle } from "@/lib/firebase";
 import { clearGeminiKey } from "@/lib/geminiKey";
+import { hasDrafts, markNewSignIn, rawJob, requestJob, signInMark } from "@/lib/deviceData";
 
 interface AuthContextValue {
   user: User | null;
@@ -55,8 +56,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(async () => {
+    if (rawJob()) {
+      window.location.reload();
+      return;
+    }
     setAuthError(null);
     try {
+      markNewSignIn();
       await signInWithGoogle();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to sign in with Google.";
@@ -66,14 +72,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null);
-    try {
-      await signOutUser();
-      // So the next person on this browser doesn't use this student's Gemini key.
-      clearGeminiKey();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to sign out.";
-      setAuthError(message);
+    const current = auth?.currentUser;
+    if (!current) return;
+    if (
+      hasDrafts(current.uid) &&
+      !window.confirm(
+        "Unfinished study-session and mock-exam drafts in this browser, including typed answers, will be deleted.\n\nSign out?"
+      )
+    ) {
+      return;
     }
+    // DeviceGate takes over: it saves what it can, signs out and removes this browser's data.
+    requestJob("signout", { uid: current.uid, mark: signInMark() });
   }, []);
 
   return (
