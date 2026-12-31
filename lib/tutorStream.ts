@@ -9,14 +9,39 @@ const CUT_OFF = "The reply was cut off. Please try again.";
 
 /** Hides the grading tags while a reply is still arriving, including a half-written one. */
 export function visibleSoFar(raw: string): string {
-  return raw
-    .replace(/\[WEAKNESS_LOG:\s*(?:"[^"]*"|[^\]"])+\]/gi, "")
-    .replace(/\[GRADE:[^\]]*\]/gi, "")
-    .replace(/\[\s*Level\s+\d+\s*\|\s*Streak:\s*\d+\s*\/\s*\d+\s*\]/gi, "")
-    .replace(/\[(?:WEAKNESS_LOG|GRADE|\s*Level)\b[\s\S]*$/i, "")
-    .replace(/\[[\sA-Za-z_]{0,12}$/, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  let fenceCharacter: "`" | "~" | null = null;
+  let fenceLength = 0;
+
+  const lines = raw.split(/\r?\n/).map((line) => {
+    const fence = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
+    if (fenceCharacter) {
+      const closingFence = line.match(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (
+        closingFence &&
+        closingFence[1][0] === fenceCharacter &&
+        closingFence[1].length >= fenceLength
+      ) {
+        fenceCharacter = null;
+        fenceLength = 0;
+      }
+      // Code examples are ordinary displayed content, even when they resemble tutor metadata.
+      return line;
+    }
+    if (fence) {
+      fenceCharacter = fence[1][0] as "`" | "~";
+      fenceLength = fence[1].length;
+      return line;
+    }
+
+    return line
+      .replace(/\[WEAKNESS_LOG:\s*(?:"[^"]*"|[^\]\"])+\]/gi, "")
+      .replace(/\[GRADE:[^\]]*\]/gi, "")
+      .replace(/\[\s*Level\s+\d+\s*\|\s*Streak:\s*\d+\s*\/\s*\d+\s*\]/gi, "")
+      .replace(/\[(?:WEAKNESS_LOG|GRADE|\s*Level)\b[\s\S]*$/i, "")
+      .replace(/\[[\sA-Za-z_]{0,12}$/, "");
+  });
+
+  return lines.join("\\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Reads a streamed reply, reporting the text so far, and returns the graded result. */
