@@ -222,6 +222,21 @@ describe("study guides and the Vault", () => {
 
 describe("sync failures", () => {
 
+  it("does not import coursework when turned-in submission status cannot be checked", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes("/courses?")) return new Response(JSON.stringify({ courses: [{ id: "g1", name: "History" }] }));
+      if (url.includes("studentSubmissions")) return new Response("unavailable", { status: 503 });
+      if (url.includes("/courseWorkMaterials")) return new Response(JSON.stringify({ courseWorkMaterial: [] }));
+      if (url.includes("/courseWork?")) return new Response(JSON.stringify({ courseWork: [work("1", "History essay")] }));
+      return new Response(JSON.stringify({}));
+    });
+
+    const result = await run();
+    expect(result.failedSources).toContain("History");
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it("does not replace the remembered class list when the Classroom list request fails", async () => {
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
