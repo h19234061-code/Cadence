@@ -185,3 +185,16 @@ test("duplicate standalone Yellow Card markers cannot award a correct streak", (
   assert.equal(parsed.level, 2);
   assert.equal(parsed.streak, 1);
 });
+
+
+test("bounds parsed weakness log count and field lengths", () => {
+  const long = "x".repeat(700);
+  const markers = Array.from({ length: 12 }, (_, index) =>
+    `[WEAKNESS_LOG: concept="${index}-${long}" | mistake="${long}" | hook="${long}"]`
+  ).join("\n");
+  const parsed = parseTutorResponse(markers + "\n[GRADE: none]", 1, 0);
+  assert.equal(parsed.weaknessLogs.length, 8);
+  assert.equal(parsed.weaknessLogs[0].concept.length, 200);
+  assert.equal(parsed.weaknessLogs[0].mistake_explanation.length, 500);
+  assert.equal(parsed.weaknessLogs[0].memory_hook.length, 300);
+});
