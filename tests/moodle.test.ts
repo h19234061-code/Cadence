@@ -85,7 +85,7 @@ describe("Moodle course and assignment readers", () => {
     );
     await expect(fetchMoodleAssignments("https://school.example.edu", "token", [4, 4, -1], fetcher))
       .resolves.toEqual([{ id: 8, course: 4, name: "Essay", duedate: 1900000000 }]);
-    expect(String(fetcher.mock.calls[0][1]?.body)).toContain("courseids%5B%5D%5B0%5D=4");
+    expect(String(fetcher.mock.calls[0][1]?.body)).toContain("courseids%5B0%5D=4");
   });
 
   it("does not call Moodle when no valid course IDs are supplied", async () => {
