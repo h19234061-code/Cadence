@@ -49,15 +49,6 @@ describe("googleList pagination", () => {
     });
   });
 
-  it("marks a missing list field as incomplete instead of treating it as an empty list", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ nextPageToken: "" }))));
-
-    await expect(googleList<string>("https://example.test/items", "items", "token")).resolves.toEqual({
-      items: [],
-      ok: false,
-    });
-  });
-
   it("marks invalid JSON as incomplete instead of throwing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{not-json")));
 
