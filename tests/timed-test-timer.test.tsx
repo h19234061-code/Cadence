@@ -38,7 +38,7 @@ describe("timed practice test timer", () => {
     expect(screen.getByText(/Time's up/)).toBeTruthy();
   });
 
-  it("restores an active timer after the same tab reloads", async () => {
+  it("restores an active timer after the same tab reloads", () => {
     const onStart = vi.fn();
     const first = render(<TimedTestTimer sessionId="session-c" onStart={onStart} />);
     expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
@@ -51,7 +51,7 @@ describe("timed practice test timer", () => {
     expect(screen.getByText(/continues if you reload this tab/)).toBeTruthy();
   });
 
-  it("clears the saved timer when a new tutor session is reset", async () => {
+  it("clears the saved timer when a new tutor session is reset", () => {
     const onStart = vi.fn();
     const view = render(<TimedTestTimer sessionId="session-d" resetSignal={0} onStart={onStart} />);
     expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
