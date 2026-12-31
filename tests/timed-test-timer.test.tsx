@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TimedTestTimer } from "@/components/tutor/TimedTestTimer";
 
@@ -41,20 +41,20 @@ describe("timed practice test timer", () => {
   it("restores an active timer after the same tab reloads", async () => {
     const onStart = vi.fn();
     const first = render(<TimedTestTimer sessionId="session-c" onStart={onStart} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Time limit"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
     first.unmount();
 
     render(<TimedTestTimer sessionId="session-c" onStart={onStart} />);
-    await waitFor(() => expect(screen.getByTestId("timed-test-countdown").textContent).toBe("20:00"));
+    expect(screen.getByTestId("timed-test-countdown").textContent).toBe("20:00");
     expect(screen.getByText(/continues if you reload this tab/)).toBeTruthy();
   });
 
   it("clears the saved timer when a new tutor session is reset", async () => {
     const onStart = vi.fn();
     const view = render(<TimedTestTimer sessionId="session-d" resetSignal={0} onStart={onStart} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
     view.rerender(<TimedTestTimer sessionId="session-d" resetSignal={1} onStart={onStart} />);
 
