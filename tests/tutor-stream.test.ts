@@ -32,7 +32,7 @@ describe("streamed tutor replies", () => {
   });
 
   it("shows text as it arrives and grades the whole reply", async () => {
-    vi.stubGlobal("fetch", async () => google("Right. ", "[GRADE: correct]"));
+    vi.stubGlobal("fetch", async () => google("Right.\n", "[GRADE: correct]"));
     const seen: string[] = [];
     const parsed = await readTutorStream(await ask(), (text) => seen.push(text));
     expect(seen.at(-1)).toBe("Right.");
