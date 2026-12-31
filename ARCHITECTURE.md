@@ -31,14 +31,14 @@ Everything belongs to one person, under `users/{uid}/`:
 | `study_cards`, `test_plans` | Cards and per-test study plans |
 | `classes/{id}/topics/{slug}/files`, `vaultIndex` | The class file Vault |
 
-Outside `users/` are the request counters in `rateLimits/{uid}` (section 2.6) and the owner's `invites` (section 2.2).
+Outside `users/` are the request counters in `rateLimits/{uid}` (section 2.6), the owner's `invites` (section 2.2), and immutable account-deletion tombstones in `revokedUsers/{uid}` (section 2.5).
 
 `lib/accountData.ts` lists the same collections for "delete everything". A new collection must be added there.
 
 ### 2.2 Security rules (`firestore.rules`)
-A person can read and delete only their own documents in Cadence's known user collections, and create or update documents there only when the document has at most 60 fields. The allowlist covers courses, deadlines, tasks, weakness logs, chats, settings, materials, cards, test plans, Vault classes and the Vault index, including their nested files and chunks. Unknown collections and everything outside the documented paths are denied. This is a structural guard, not full field-by-field type validation; the rate-limit counters have their own strict schema.
+A person can read and delete only their own documents in Cadence's known user collections, and create or update documents there only when the document has at most 60 fields. The allowlist covers top-level courses, deadlines, tasks, weakness logs, chats, settings, materials, cards, test plans, Vault classes and the Vault index. The only nested paths allowed are material chunks and Vault class topics/files. Arbitrary nested subcollections are denied, so account deletion can enumerate every permitted path. This is a structural guard, not full field-by-field type validation; the rate-limit counters have their own strict schema.
 
-A person may `get` only their own invite document; nobody can list, add, change or delete invites through the app. Every protected API request also checks that live invite document, so removing it blocks AI/API access even while the ID token is otherwise valid. The owner manages invites in the Firebase console. These checks read the invite document and count towards Firestore's free daily reads. Test with `npm run test:rules` (needs Java 21 and a download of the Firestore emulator; the Firebase CLI is fetched at a pinned version by `npx`).
+A person may `get` only their own invite document; nobody can list, add, change or delete invites through the app. Every protected API request also checks that live invite document and the caller's `revokedUsers/{uid}` tombstone. Removing an invite blocks AI/API access even while the ID token is otherwise valid. Account deletion first removes permitted user data, then creates an immutable tombstone before deleting the Firebase Auth user. Firestore rules and protected API routes both deny a tombstoned account, including when an old ID token is still cached. The owner manages invites in the Firebase console. These checks read the invite and tombstone documents and count towards Firestore's free daily reads. Test with `npm run test:rules` (needs Java 21 and a download of the Firestore emulator; the Firebase CLI is fetched at a pinned version by `npx`).
 
 ### 2.3 Environment variables
 * `NEXT_PUBLIC_FIREBASE_*` identify the Firebase project. They are public by design; the rules protect the data.
@@ -55,7 +55,7 @@ Trade-offs: the key is gone when the tab or installed app closes, so students pa
 * **Sign-in.** Every request carries a Firebase ID token (`lib/apiClient.ts`). `lib/apiAuth.ts` checks its signature against Google's public keys, its project, issuer and times. No service account or Admin SDK is used.
 * **Invitation.** The token's verified email must be in `ALLOWED_EMAILS`, a server-only variable (addresses separated by commas, spaces or new lines; capitals don't matter), and its live `invites/{email}` document must exist. Both checks run on every protected API request. If the list is missing or any entry isn't an address, every request is refused. Never give it a `NEXT_PUBLIC_` prefix.
 * **The whole app.** `components/AccessGate.tsx` calls `/api/access`, which requires both lists, before any page with private data is shown (`/privacy` is public). This is the screen, not the lock: the data is protected by the rules and the AI by the routes. A passed check is remembered in the browser so an invited student can open the app offline.
-* **Signing out and deleting the account** (`lib/deviceData.ts`, `components/DeviceGate.tsx`) write a job to `localStorage` first. Other tabs close their database, then one tab checks for unsynced writes, signs out and removes the offline copy and Cadence's storage (today's AI request count is kept). The app stays closed until this ends, so a retry can't meet a newer session; a job that finds a different session deletes nothing. Browsers without Web Locks fail closed rather than risk racing another tab.
+* **Signing out and deleting the account** (`lib/deviceData.ts`, `components/DeviceGate.tsx`) write a job to `localStorage` first. Other tabs close their database, then one tab checks for unsynced writes. Deletion removes permitted user data, writes an immutable `revokedUsers/{uid}` tombstone, then removes the Firebase Auth user and this browser's offline copy. The job records progress so a same-session retry can safely resume after interruption; it never deletes a newer session's data. Today's AI request count is kept. Browsers without Web Locks fail closed rather than risk racing another tab.
 
 **Two lists, keep them the same.** Firestore rules can't read environment variables, so each friend is added twice:
 1. `ALLOWED_EMAILS` (Vercel), checked by every API route. It decides.
@@ -69,6 +69,7 @@ Trade-offs: the key is gone when the tab or installed app closes, so students pa
 | 401 | `INVALID_KEY`, `NO_KEY` | Gemini key problem |
 | 403 | `NOT_INVITED` | Email not listed or not verified |
 | 429 | `CADENCE_LIMIT` | Over the limit; see `Retry-After` |
+| 403 | `ACCOUNT_REVOKED` | Account deletion has revoked access | 
 | 503 | `NOT_CONFIGURED`, `AUTH_UNAVAILABLE`, `LIMIT_UNAVAILABLE` | Closed until fixed |
 
 **Removing someone.**
@@ -76,7 +77,7 @@ Trade-offs: the key is gone when the tab or installed app closes, so students pa
 2. Take the address out of `ALLOWED_EMAILS` and redeploy. Delete or protect older deployments, which keep their old values.
 3. Optionally disable the account in Firebase Authentication.
 
-**Token checks** (`lib/apiAuth.ts`, following Firebase's rules for third-party verification): RS256 only; the key named by `kid` from Google's certificate list, cached for its `max-age` and refetched for an unknown id at most once a minute; `aud`, `iss`, non-empty `sub`, unexpired `exp` with no leeway, `iat` and `auth_time` in the past (60 seconds of clock difference allowed). Revocation is **not** checked: a disabled or revoked account's token keeps passing for up to an hour. The two lists are what remove someone sooner.
+**Token checks** (`lib/apiAuth.ts`, following Firebase's rules for third-party verification): RS256 only; the key named by `kid` from Google's certificate list, cached for its `max-age` and refetched for an unknown id at most once a minute; `aud`, `iss`, non-empty `sub`, unexpired `exp` with no leeway, `iat` and `auth_time` in the past (60 seconds of clock difference allowed). Firebase ID tokens are not independently checked against Auth's revocation API. Instead, every protected request checks the immutable Firestore tombstone; this closes access immediately after Cadence's deletion flow installs it. Removing an invitation also blocks access on the next request.
 
 ### 2.6 Rate limits
 Per signed-in student, in fixed windows (`RATE_LIMITS` in `lib/rateLimit.ts`):
@@ -86,7 +87,7 @@ Per signed-in student, in fixed windows (`RATE_LIMITS` in `lib/rateLimit.ts`):
 | `study` | Tutor messages, marking, explaining | 120 per 10 minutes |
 | `generate` | Making cards, reading scans, sorting files, drills | 60 per hour |
 
-The counter is `rateLimits/{uid}/buckets/{bucket}`, written with the student's own token. Counting uses Firestore's atomic increment, and the total it returns decides, so simultaneous requests can't slip past. Starting a window uses a precondition, and losers retry. `firestore.rules` allow only "one more" inside a window and "back to 1" after it. To change a limit, edit `lib/rateLimit.ts` and redeploy. To change a window, edit it there and in `firestore.rules`, and publish the rules. If the counter can't be read or written, the AI routes refuse. "Delete all data" leaves these counters (a number and a time under the user id).
+The counter is `rateLimits/{uid}/buckets/{bucket}`, written with the student's own token. Counting uses Firestore's atomic increment, and the total it returns decides, so simultaneous requests can't slip past. Starting a window uses a precondition, and losers retry. `firestore.rules` allow only "one more" inside a window and "back to 1" after it. To change a limit, edit `lib/rateLimit.ts` and redeploy. To change a window, edit it there and in `firestore.rules`, and publish the rules. If the counter can't be read or written, the AI routes refuse. "Delete all data" leaves these counters (a number and a time under the user id), the owner's invite document, and the immutable account-revocation tombstone.
 
 These limits control Gemini requests through Cadence, not raw traffic: unsigned requests are still received and refused. A Vercel Firewall rule on `/api/` covers that.
 
