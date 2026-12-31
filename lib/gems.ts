@@ -473,7 +473,7 @@ export function parseTutorResponse(
     .filter((line, index) => {
       const candidate = metadataLines[index] ?? "";
       return !(
-        /^[ \t]*\[(?:GRADE:[^\]\r\n]*|YELLOW CARD(?:[ \t]*[—–-][ \t]*[^\]\r\n]+)?)\][ \t]*$/i.test(candidate) ||
+        /^[ \t]*\[GRADE:[^\]\r\n]*\][ \t]*$/i.test(candidate) ||
         /^[ \t]*\[WEAKNESS_LOG:[ \t]*(?:"[^"\r\n]*"|[^\]\r\n"])+\][ \t]*$/i.test(candidate)
       );
     })
