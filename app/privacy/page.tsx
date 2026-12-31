@@ -23,7 +23,7 @@ const sections = [
   },
   {
     title: "Your choices",
-    body: "In Settings, \"Delete my data\" removes your study records in Cadence, this browser's local Cadence copy and your Firebase sign-in. Separate AI request-limit counters and the owner's invitation record are retained. It does not erase copies already downloaded to other devices or any provider backups. The owner can remove your invitation to block future access. You can also revoke Cadence's access to your Google account at myaccount.google.com/permissions.",
+    body: "In Settings, \"Delete my data\" removes your study records in Cadence, this browser's local Cadence copy and your Firebase sign-in. Separate AI request-limit counters, the owner's invitation record and a minimal account-revocation marker are retained to prevent old sign-in tokens from regaining access. It does not erase copies already downloaded to other devices or any provider backups. The owner can remove your invitation to block future access. You can also revoke Cadence's access to your Google account at myaccount.google.com/permissions.",
   },
   {
     title: "Questions",
