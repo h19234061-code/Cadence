@@ -384,7 +384,7 @@ export function parseTutorResponse(
   // Only one grade marker, on the final non-empty line, is authoritative. A marker
   // quoted or echoed from study material must never advance or reset mastery progress.
   const terminalGrade = /(?:^|\r?\n)\s*\[GRADE:\s*(correct|slip|wrong|none)\s*\]\s*$/.exec(rawText);
-  const grade = (tags.length === 1 && terminalGrade ? terminalGrade[1].toLowerCase() : "none") as AnswerGrade;
+  let grade = (tags.length === 1 && terminalGrade ? terminalGrade[1].toLowerCase() : "none") as AnswerGrade;
   if (grade === "correct" && yellowCardMatch) grade = "slip";
   const { level, streak } = applyGrade(startLevel, Math.max(0, fallbackStreak), grade);
   const streakTarget = getStreakTargetForLevel(level);
