@@ -53,7 +53,7 @@ Try confirming the corrected numeric bound now.`;
   assert.match(parsed.cleanText, /\[YELLOW CARD/);
 });
 
-test("buildGemSystemInstruction injects session state, notes, and active weakness logs", () => {
+test("buildGemSystemInstruction injects trusted session state and active mode", () => {
   const prompt = buildGemSystemInstruction({
     gemName: "Science Mastery Tutor",
     activeMode: "WEAKNESS_RECOVERY",
