@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:rules": "firebase emulators:exec --only firestore --project cadence-rules-test \"npx vitest run tests/vault.rules.test.ts\""
+    "test:rules": "npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project cadence-rules-test \"npx vitest run tests/vault.rules.test.ts tests/ratelimit.rules.test.ts\""
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

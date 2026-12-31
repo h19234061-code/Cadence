@@ -1,4 +1,6 @@
 /** Asks Gemini what each file is and which topic it belongs to, 8 files to a request. */
+import { aiFetch } from "@/lib/apiClient";
+
 export const AI_BATCH = 8;
 
 export interface FileVerdict {
@@ -20,7 +22,7 @@ export async function readWithAi(
   files: Array<{ id: string; title: string; text: string }>,
   guide = ""
 ): Promise<Record<string, FileVerdict>> {
-  const res = await fetch("/api/study-guide", {
+  const res = await aiFetch("/api/study-guide", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-gemini-key": key },
     body: JSON.stringify({

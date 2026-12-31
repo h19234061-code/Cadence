@@ -3,6 +3,7 @@
 import { extractPages } from "@/features/vault/extract";
 import { splitNotes } from "@/lib/splitNotes";
 import { shrinkPhoto } from "@/lib/materials";
+import { AI_IMAGE_TYPES, UNREADABLE_IMAGE } from "@/lib/model";
 import { useRef, useState } from "react";
 import {
   BookOpen,
@@ -133,6 +134,10 @@ export function NotesUploadPanel({
       const file = await shrinkPhoto(picked).catch(() => picked);
       // A large PDF can't be sent whole, so its text is saved to the class as notes.
       const isPdf = file.type === "application/pdf";
+      if (file.type.startsWith("image/") && !AI_IMAGE_TYPES.includes(file.type)) {
+        setUploadError(`${file.name}: ${UNREADABLE_IMAGE}`);
+        continue;
+      }
       if (file.size > MAX_ATTACHMENT_BYTES && isPdf && onSaveUpload && saveTargetLabel) {
         setInfo(`Reading ${file.name}...`);
         try {

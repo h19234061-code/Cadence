@@ -70,6 +70,7 @@ import {
 import { withSavedMaterial } from "@/lib/tutorMaterials";
 import { fetchClassFiles } from "@/features/vault/repository";
 import { savedIsNewer, within } from "@/lib/sessionSafety";
+import { aiFetch } from "@/lib/apiClient";
 
 function TutorWorkspaceInner() {
   const { user } = useAuth();
@@ -377,7 +378,7 @@ function TutorWorkspaceInner() {
     setAttachments([]);
 
     try {
-      const response = await fetch("/api/chat", {
+      const response = await aiFetch("/api/chat", {
         method: "POST",
         signal: AbortSignal.timeout(75_000),
         headers: {
@@ -411,8 +412,9 @@ function TutorWorkspaceInner() {
               ? "That message was too big to send. Attach fewer or smaller files."
               : "The tutor didn't answer properly. Please try again."
           );
-        })) as { error?: string };
-        if (response.status === 401) {
+        })) as { error?: string; code?: string };
+        // A 401 for an expired sign-in must not delete the saved Gemini key.
+        if (data.code === "INVALID_KEY" || data.code === "NO_KEY") {
           clearGeminiKey();
           setKeyError(data.error ?? "Your Gemini key didn't work. Paste it again.");
         }

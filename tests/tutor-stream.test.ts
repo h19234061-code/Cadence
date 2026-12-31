@@ -5,6 +5,10 @@ import { isTimeout } from "@/lib/geminiError";
 import { openStream } from "@/lib/geminiStream";
 import { readTutorStream, visibleSoFar } from "@/lib/tutorStream";
 
+// Sign-in and limits have their own tests in api-auth.test.ts.
+vi.mock("@/lib/apiAuth", () => ({ requireUser: async () => ({ uid: "u", token: "t", projectId: "p" }) }));
+vi.mock("@/lib/rateLimit", () => ({ takeRateLimit: async () => {} }));
+
 const chunk = (text: string) =>
   `data: ${JSON.stringify({ candidates: [{ index: 0, content: { role: "model", parts: [{ text }] } }] })}\r\n\r\n`;
 const google = (...texts: string[]) => new Response(texts.map(chunk).join(""));

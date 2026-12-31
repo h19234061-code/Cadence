@@ -5,11 +5,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, isFirebaseConfigured, signInWithGoogle, signOutUser } from "@/lib/firebase";
+import { clearGeminiKey } from "@/lib/geminiKey";
 
 interface AuthContextValue {
   user: User | null;
@@ -27,6 +29,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(Boolean(auth));
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const lastUid = useRef<string | null>(null);
+
   useEffect(() => {
     if (!auth) {
       return;
@@ -35,6 +39,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(
       auth,
       (nextUser) => {
+        // Every open tab hears a sign-out, and each must forget its own copy of the key.
+        if (lastUid.current && lastUid.current !== nextUser?.uid) clearGeminiKey();
+        lastUid.current = nextUser?.uid ?? null;
         setUser(nextUser);
         setLoading(false);
       },
@@ -61,6 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     try {
       await signOutUser();
+      // So the next person on this browser doesn't use this student's Gemini key.
+      clearGeminiKey();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to sign out.";
       setAuthError(message);

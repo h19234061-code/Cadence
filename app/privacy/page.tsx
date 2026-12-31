@@ -15,7 +15,7 @@ const sections = [
   },
   {
     title: "The AI tutor",
-    body: "Messages, notes, and files you send to the tutor go to Google's Gemini service using your own Gemini key, and the reply comes back to you. Your key stays on your device. Cadence does not keep your messages on its own server, but your chat history is saved to your account so you can pick up later. Google's own terms and privacy policy apply to Gemini, and prompts sent with a free key may be used by Google to improve its products, so don't send anything private. Google may also require you to be 18 or older to create a key.",
+    body: "Messages, notes, and files you send to the tutor go to Google's Gemini service using your own Gemini key, and the reply comes back to you. Your key is kept unencrypted in your browser tab until you close it or sign out, and passed through Cadence\'s server to Google with each request without being stored. Cadence is only for invited accounts, and Cadence keeps a count of your AI requests to limit them. Cadence does not keep your messages on its own server, but your chat history is saved to your account so you can pick up later. Google's own terms and privacy policy apply to Gemini, and prompts sent with a free key may be used by Google to improve its products, so don't send anything private. Google may also require you to be 18 or older to create a key.",
   },
   {
     title: "What Cadence doesn't do",

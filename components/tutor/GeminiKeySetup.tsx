@@ -79,7 +79,7 @@ export function GeminiKeySetup({ error, onSaved, headingLevel = 1 }: GeminiKeySe
         </button>
 
         <p className="text-xs leading-relaxed text-zinc-500">
-          Your key stays on this device. You can change it any time from the tutor page.
+          Your key is kept in this tab only, so you’ll paste it again after closing the app. You can change it any time from the tutor page.
         </p>
       </form>
     </div>

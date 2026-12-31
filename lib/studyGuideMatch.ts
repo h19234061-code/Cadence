@@ -18,9 +18,11 @@ import {
   type MaterialRecord,
   shrinkPhoto,
 } from "@/lib/materials";
+import { AI_IMAGE_TYPES, UNREADABLE_IMAGE } from "@/lib/model";
 import { extractPages, MAX_OFFICE_BYTES } from "@/features/vault/extract";
 import { saveVaultItems } from "@/features/vault/repository";
 import { suggestMaterialRole } from "@/features/vault/roles";
+import { aiFetch } from "@/lib/apiClient";
 
 export { relevantExcerpt };
 
@@ -134,18 +136,20 @@ async function readBytes(buffer: ArrayBuffer, name: string, mimeType: string): P
       ? { mimeType, data: toBase64(new Uint8Array(buffer)) }
       : undefined;
   if (mimeType.startsWith("image/")) {
-    let small = inline();
+    const readable = AI_IMAGE_TYPES.includes(mimeType);
+    let small = readable ? inline() : undefined;
     if (!small) {
-      // Phone photos are often too big to send as they are.
+      // Phone photos are often too big to send as they are, and GIF or BMP need converting.
       try {
         const photo = await shrinkPhoto(new File([buffer], name, { type: mimeType }));
         const bytes = await photo.arrayBuffer();
-        if (bytes.byteLength <= MAX_INLINE_BYTES) small = { mimeType: photo.type, data: toBase64(new Uint8Array(bytes)) };
+        if (AI_IMAGE_TYPES.includes(photo.type) && bytes.byteLength <= MAX_INLINE_BYTES) small = { mimeType: photo.type, data: toBase64(new Uint8Array(bytes)) };
       } catch {
         // This browser can't resize it, so it stays unread.
       }
     }
-    return { text: "", inline: small, why: "it's a photo, so it has no text" };
+    const why = readable || small ? "it's a photo, so it has no text" : UNREADABLE_IMAGE;
+    return { text: "", inline: small, why };
   }
   if (isOldPowerPoint(mimeType, name)) {
     try {
@@ -385,6 +389,11 @@ function recordMissing(uid: string, courses: CourseRecord[], classFiles: ClassFi
 }
 
 class Busy extends Error {}
+/** A 429 can be Cadence's own limit, which says when to come back. */
+async function busy(res: Response): Promise<Busy> {
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+  return new Busy(data.code === "CADENCE_LIMIT" && data.error ? data.error : "Gemini's limit was reached.");
+}
 /** Gemini didn't answer. The message is written for the student. */
 class AiFailed extends Error {}
 
@@ -398,20 +407,20 @@ const SCAN_NOTE = "(Read from a scan by AI. Check it against the original.)";
 
 /** Sends one scan you approved to Gemini and returns its text. */
 async function readScan(key: string, inline: { mimeType: string; data: string }): Promise<string> {
-  const res = await fetch("/api/cards", {
+  const res = await aiFetch("/api/cards", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-gemini-key": key },
     body: JSON.stringify({ action: "read", ...inline }),
     signal: AbortSignal.timeout(65_000),
   });
-  if (res.status === 429) throw new Busy();
-  const data = (await res.json().catch(() => ({}))) as { text?: string };
-  if (!res.ok || !data.text?.trim()) throw new AiFailed("No text came back.");
+  if (res.status === 429) throw await busy(res);
+  const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+  if (!res.ok || !data.text?.trim()) throw new AiFailed(data.error ?? "No text came back.");
   return `${SCAN_NOTE}\n${data.text.trim()}`;
 }
 
 async function askGemini<T>(key: string, body: object): Promise<T> {
-  const res = await fetch("/api/study-guide", {
+  const res = await aiFetch("/api/study-guide", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-gemini-key": key },
     body: JSON.stringify(body),
@@ -419,7 +428,7 @@ async function askGemini<T>(key: string, body: object): Promise<T> {
   }).catch(() => {
     throw new AiFailed("Google's AI took too long to answer.");
   });
-  if (res.status === 429) throw new Busy();
+  if (res.status === 429) throw await busy(res);
   if (!res.ok) {
     const { error } = (await res.json().catch(() => ({}))) as { error?: string };
     throw new AiFailed(error ?? `The AI request failed (${res.status}).`);
@@ -553,7 +562,7 @@ async function checkClassFiles(params: {
                 }));
                 aiFailures = 0;
               } catch (err) {
-                if (err instanceof Busy) aiOff = "Gemini's limit was reached.";
+                if (err instanceof Busy) aiOff = err.message;
                 else if (!(err instanceof AiFailed)) throw err;
                 else if (++aiFailures >= 2) aiOff = err.message;
                 else skip(source.title || "Your uploaded study guide", `topics not read: ${err.message}`);

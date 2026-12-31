@@ -24,6 +24,7 @@ import { cardStart, hasSource, inText, makeFileCards, partsLeft, PART, PARTS } f
 import { onceAcrossTabs } from "@/lib/lock";
 import { AI_BATCH, readWithAi } from "@/lib/sortWithAi";
 import { planColour, fetchPlan, needsCheck, saveCarded, savePlan, savePlanChange, sortFiles, topicsForTest, verdictVersion, withMaterial, withSheet, type TestPlan as Plan } from "@/lib/testPlan";
+import { aiFetch } from "@/lib/apiClient";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-2";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-2 text-sm text-zinc-100";
@@ -206,7 +207,7 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
   /** One AI request's worth of cards from a file, with copied questions checked against it. */
   const askForCards = async (file: VaultFile, sheet: boolean, text: string, known: string[]): Promise<{ cards: CardContent[]; rejected: number }> => {
     const request = () =>
-      fetch("/api/cards", {
+      aiFetch("/api/cards", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
         body: JSON.stringify({ action: "make", count: sheet ? 20 : 8, exact: sheet, style: kind, text }),
@@ -214,7 +215,8 @@ export default function TestPlan({ uid, testId, testDay, nearest = true, courseI
       });
     let res = await request();
     // Gemini also limits requests per minute, so wait that out once.
-    if (res.status === 429) {
+    // Cadence's own limit lasts longer than a minute and says when to come back.
+    if (res.status === 429 && (await res.clone().json().catch(() => ({}))).code !== "CADENCE_LIMIT") {
       setStatus("Gemini is busy. Trying again in a minute…");
       await new Promise((done) => setTimeout(done, 61_000));
       res = await request();

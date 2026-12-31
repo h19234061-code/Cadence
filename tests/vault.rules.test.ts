@@ -27,6 +27,7 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
     await testEnv.clearFirestore();
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
+      for (const who of ["alice", "bob"]) await setDoc(doc(db, `invites/${who}@example.com`), {});
       await setDoc(doc(db, "users/alice/classes/c1/topics/calculus/files/f1"), {
         id: "f1",
         title: "Calc Notes",
@@ -44,7 +45,7 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
   });
 
   it("allows owner read and write across vault files, unassigned bucket, and vaultIndex", async () => {
-    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const aliceDb = testEnv.authenticatedContext("alice", { email: "alice@example.com", email_verified: true }).firestore();
 
     await assertSucceeds(getDoc(doc(aliceDb, "users/alice/classes/c1/topics/calculus/files/f1")));
     await assertSucceeds(getDoc(doc(aliceDb, "users/alice/vaultIndex/f1")));
@@ -66,7 +67,7 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
   });
 
   it("denies cross-user read, write, and delete", async () => {
-    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const bobDb = testEnv.authenticatedContext("bob", { email: "bob@example.com", email_verified: true }).firestore();
 
     await assertFails(getDoc(doc(bobDb, "users/alice/classes/c1/topics/calculus/files/f1")));
     await assertFails(getDoc(doc(bobDb, "users/alice/vaultIndex/f1")));
@@ -86,7 +87,7 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
 
   it("denies unauthenticated access and non-user root paths", async () => {
     const anonDb = testEnv.unauthenticatedContext().firestore();
-    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const aliceDb = testEnv.authenticatedContext("alice", { email: "alice@example.com", email_verified: true }).firestore();
 
     await assertFails(getDoc(doc(anonDb, "users/alice/classes/c1/topics/calculus/files/f1")));
     await assertFails(setDoc(doc(anonDb, "users/alice/vaultIndex/f2"), { fileId: "f2" }));

@@ -340,7 +340,7 @@ export default function SettingsPage() {
       <section id="gemini" className={sectionClass}>
         <h2 className="text-sm font-semibold text-white">Gemini key</h2>
         <p className="mt-1 text-xs text-zinc-400">
-          The tutor uses your own free Gemini key. It stays on this device only.
+          The tutor uses your own free Gemini key. It’s kept in this tab only, sent through Cadence to Google with each request, and forgotten when you close the app or sign out.
         </p>
 
         {geminiKey === null ? null : replacingKey || geminiKey === "" ? (

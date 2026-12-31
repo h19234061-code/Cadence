@@ -21,6 +21,7 @@ import {
   usedBytes,
   type MaterialRecord,
 } from "@/lib/materials";
+import { AI_IMAGE_TYPES, UNREADABLE_IMAGE } from "@/lib/model";
 import { fetchCoursesLite, fetchDeadlinesLite, type DeadlineLite } from "@/lib/tutorContext";
 
 const TYPE_LABEL: Record<string, string> = {
@@ -149,6 +150,9 @@ function MaterialsInner() {
         }
         const isText = file.type.startsWith("text/") || /\.(txt|md)$/i.test(file.name);
         const isFile = file.type.startsWith("image/") || file.type === "application/pdf";
+        if (file.type.startsWith("image/") && !AI_IMAGE_TYPES.includes(file.type)) {
+          throw new MaterialError(`${file.name}: ${UNREADABLE_IMAGE}`);
+        }
         if (!isText && !isFile) {
           throw new MaterialError(`${file.name}: add photos, PDFs, or text files.`);
         }

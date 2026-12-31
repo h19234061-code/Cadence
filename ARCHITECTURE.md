@@ -7,145 +7,108 @@
 ### Core Goal
 **Cadence** is an automated backward study scheduling, spaced-repetition, and gamified AI mastery tutoring platform built for high-volume academic workloads (quizzes, exams, midterms, finals, projects, homework, and announcements). Rather than relying on static to-do lists or cramming sessions, Cadence works backward from each academic deadline using deterministic scheduling rules, enforces daily cognitive load caps, schedules **Morning Cold Reviews** and **14-day / 30-day cumulative Finals Recall** checkpoints, rolls over unfinished work cleanly without overwhelming subsequent days, and pairs every study mission with specialized **Google Gemini AI Gems** that guide students through a **5-Level Ranked Mastery Progression**, **Yellow Card** grading fairness, **Two-Step Deep-Dive Mistake Coaching**, and **Post-Level 5** mastery drills.
 
-### Recommended Tech Stack
-* **Frontend & Full-Stack Framework:** **Next.js (App Router)** with TypeScript and React Server/Client Components for fast routing, API route handlers / Server Actions, and responsive desktop/mobile layouts.
-* **Styling & UI:** **Tailwind CSS** (supporting dark-mode-first study interfaces, crisp status badges, level/streak indicators, and split-pane tutoring views).
-* **Backend, Auth & Database:** **Supabase** — Supabase Auth (email/password + Google OAuth) and **Supabase PostgreSQL** with Row-Level Security (RLS) policies, relational foreign keys, and indexed queries for dates, deadlines, study tasks, weakness logs, and chat sessions.
-* **External Academic Integrations:** **Google Calendar API** and **Google Classroom API** (OAuth 2.0 token storage/refresh, course & coursework/announcement ingestion, optional calendar event sync/mapping via `google_event_id`).
-* **AI Tutoring Engine:** **Google Gemini API** (`@google/genai` SDK) using structured system instructions per Gem, multi-turn conversation history (`messages_json`), uploaded/extracted study note context (`uploaded_notes_url`), and structured/parsed state updates for levels, streaks, and weakness logs.
+### Actual Tech Stack
+* **Framework:** Next.js 16 App Router, React 19, strict TypeScript. No `src/` folder: pages and API routes are in `app/`, shared UI in `components/`, the Vault feature in `features/vault/`, logic in `lib/`. Pages are mostly client components that read Firestore directly. There are no Server Actions.
+* **Styling:** Tailwind CSS 4, dark theme.
+* **Auth and database:** Firebase Authentication (Google sign-in) and Cloud Firestore, through the client SDK.
+* **Google data:** Calendar, Classroom and Drive are read with read-only OAuth scopes. The access token comes from a sign-in popup, is used in the browser, and is not stored.
+* **AI:** Google Gemini through `@google/generative-ai`, called only from `app/api/`. Model names are in `lib/model.ts`.
+* **Hosting:** Vercel.
 
 ---
 
-## 2. DATABASE SCHEMA (SUPABASE TABLES)
+## 2. DATA, SECURITY AND CONFIGURATION
 
-Below is the canonical PostgreSQL schema for Supabase (including `id`, foreign keys, enums/check constraints, timestamps, and recommended indexes). Enable RLS on all user-scoped tables (`auth.uid() = user_id` directly or via join through `courses` / `deadlines` / `study_tasks`).
+### 2.1 Firestore layout
+Everything belongs to one person, under `users/{uid}/`:
 
-```sql
--- Enable UUID extension if not already enabled
-create extension if not exists "pgcrypto";
+| Path | Holds |
+| --- | --- |
+| `courses`, `deadlines`, `study_tasks` | Classes, tests and homework, the schedule |
+| `weakness_logs`, `chat_sessions` | Logged mistakes and tutor chats |
+| `settings` | Study profile and sync preferences |
+| `materials/{id}/chunks` | Uploaded notes and files, split into pieces |
+| `study_cards`, `test_plans` | Cards and per-test study plans |
+| `classes/{id}/topics/{slug}/files`, `vaultIndex` | The class file Vault |
 
--- 1. COURSES
-create table if not exists public.courses (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
-  name text not null,
-  color text not null default '#3B82F6',
-  active_school_year text not null,
-  google_course_id text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
+Outside `users/` are the request counters in `rateLimits/{uid}` (section 2.6) and the owner's `invites` (section 2.2).
 
-create index if not exists idx_courses_user_year
-  on public.courses (user_id, active_school_year);
+`lib/accountData.ts` lists the same collections for "delete everything". A new collection must be added there.
 
--- 2. DEADLINES
-create table if not exists public.deadlines (
-  id uuid primary key default gen_random_uuid(),
-  course_id uuid not null references public.courses(id) on delete cascade,
-  title text not null,
-  type text not null check (type in ('QUIZ', 'EXAM', 'FINAL', 'PROJECT', 'ASSIGNMENT')),
-  due_date timestamptz not null,
-  google_event_id text,
-  google_coursework_id text,
-  uploaded_notes_url text,
-  notes_text text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
+### 2.2 Security rules (`firestore.rules`)
+A person can read and write `users/{their uid}/**`, and move their request counter forward, only if they are **invited**: their token has a verified email and a document `invites/{that email, lower case}` exists. A person may `get` their own invite document; nobody can list, add, change or delete invites through the app. Everything else is denied. The owner manages invites in the Firebase console.
 
-create index if not exists idx_deadlines_course_due
-  on public.deadlines (course_id, due_date);
+The rules check ownership and invitation only: they don't validate field types or sizes. Each check reads the invite document, which counts towards Firestore's free daily reads. Test with `npm run test:rules` (needs Java 21 and a download of the Firestore emulator; the Firebase CLI is fetched at a pinned version by `npx`).
 
--- 3. STUDY_TASKS
-create table if not exists public.study_tasks (
-  id uuid primary key default gen_random_uuid(),
-  deadline_id uuid references public.deadlines(id) on delete set null,
-  course_id uuid not null references public.courses(id) on delete cascade,
-  scheduled_date date not null,
-  stage_name text not null,
-  task_type text not null check (task_type in ('STUDY', 'COLD_REVIEW', 'PROJECT', 'HW', 'FINALS_PREP')),
-  duration_mins integer not null default 45 check (duration_mins > 0),
-  priority integer not null default 2 check (priority between 1 and 5),
-  status text not null default 'PENDING' check (status in ('PENDING', 'COMPLETED', 'ROLLED_OVER')),
-  evening_focus text,
-  cold_review_prompt text,
-  recommended_gem text not null check (
-    recommended_gem in (
-      'Concept Explorer',
-      'Math Boss Tutor',
-      'Science Mastery Tutor',
-      'English & Writing Coach',
-      'Econ & Business Strategist',
-      'Project & Assignment Architect'
-    )
-  ),
-  level_target integer,
-  is_manual_override boolean not null default false,
-  rolled_over_from date,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
+### 2.3 Environment variables
+* `NEXT_PUBLIC_FIREBASE_*` identify the Firebase project. They are public by design; the rules protect the data.
+* `.env.local` may use `KEY=value` lines or the object lines Firebase shows (`apiKey: "..."`). `lib/loadEnv.ts` handles both. Values already set by the platform win.
+* `next.config.ts` may only put `NEXT_PUBLIC_*` values in its `env`, because Next.js writes those into build output and browser code. Never give a secret that prefix.
+* `GEMINI_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` is optional and server-only. Only `/api/chat` uses it, and only outside production. Note that `next dev` can be reached from your local network.
 
-create index if not exists idx_study_tasks_course_date_status
-  on public.study_tasks (course_id, scheduled_date, status);
+### 2.4 Bring your own Gemini key
+Each student pastes their own key. It is kept in the tab's `sessionStorage` (`lib/geminiKey.ts`), sent as the `x-gemini-key` header to this app's API routes, and passed to Google. It is never saved in Firestore, logged or returned. It can be added, replaced and removed on the tutor and settings pages. Signing out removes it, in every open tab.
 
-create index if not exists idx_study_tasks_deadline
-  on public.study_tasks (deadline_id);
+Trade-offs: the key is gone when the tab or installed app closes, so students paste it again, and a new tab asks for it too. A key an earlier version left in `localStorage` moves to the first tab that reads it and the lasting copy is deleted. Neither storage is encrypted: any script running on this site (for example through an XSS bug) or a browser extension can read the key while it is there.
 
--- 4. WEAKNESS_LOGS
-create table if not exists public.weakness_logs (
-  id uuid primary key default gen_random_uuid(),
-  course_id uuid not null references public.courses(id) on delete cascade,
-  deadline_id uuid references public.deadlines(id) on delete set null,
-  concept text not null,
-  mistake_explanation text not null,
-  memory_hook text not null,
-  resolved boolean not null default false,
-  created_at timestamptz not null default now()
-);
+### 2.5 Who may use the AI routes
+* **Sign-in.** Every request carries a Firebase ID token (`lib/apiClient.ts`). `lib/apiAuth.ts` checks its signature against Google's public keys, its project, issuer and times. No service account or Admin SDK is used.
+* **Invitation.** The token's verified email must be in `ALLOWED_EMAILS`, a server-only variable (addresses separated by commas, spaces or new lines; capitals don't matter). If the list is missing or any entry isn't an address, every request is refused. Never give it a `NEXT_PUBLIC_` prefix.
+* **The whole app.** `components/AccessGate.tsx` calls `/api/access`, which requires both lists, before any page with private data is shown (`/privacy` is public). This is the screen, not the lock: the data is protected by the rules and the AI by the routes. A passed check is remembered in the browser so an invited student can open the app offline.
 
-create index if not exists idx_weakness_logs_course_concept
-  on public.weakness_logs (course_id, concept, created_at desc);
+**Two lists, keep them the same.** Firestore rules can't read environment variables, so each friend is added twice:
+1. `ALLOWED_EMAILS` (Vercel), checked by every API route. It decides.
+2. `invites/{email}` (Firebase console), checked by the rules. It protects the data.
 
--- 5. CHAT_SESSIONS
-create table if not exists public.chat_sessions (
-  id uuid primary key default gen_random_uuid(),
-  task_id uuid not null references public.study_tasks(id) on delete cascade,
-  gem_type text not null check (
-    gem_type in (
-      'Concept Explorer',
-      'Math Boss Tutor',
-      'Science Mastery Tutor',
-      'English & Writing Coach',
-      'Econ & Business Strategist',
-      'Project & Assignment Architect'
-    )
-  ),
-  current_level integer not null default 1 check (current_level between 1 and 6),
-  current_streak integer not null default 0 check (current_streak >= 0),
-  messages_json jsonb not null default '[]'::jsonb,
-  active_mode text not null default 'MASTERY_LADDER' check (
-    active_mode in (
-      'MASTERY_LADDER',
-      'COLD_REVIEW',
-      'TIMED_PRACTICE_TEST',
-      'FEYNMAN_TEACH_BACK',
-      'SPEED_SPRINT',
-      'WEAKNESS_RECOVERY'
-    )
-  ),
-  updated_at timestamptz not null default now(),
-  created_at timestamptz not null default now()
-);
+**Limits of an email list.** It trusts Google's verified address, so whoever controls that Google account gets in. Dots and `+tags` are not folded together. The app's public files (pages and code) can be downloaded by anyone. A removed person's browser keeps the offline copy of data it already had, and their Google Calendar and Classroom data is between their browser and Google. Uninvited people can still create a Firebase Authentication record by signing in, but it can't read or write anything. Someone removed can't delete their own stored data; the owner can, in the console.
 
-create index if not exists idx_chat_sessions_task
-  on public.chat_sessions (task_id, updated_at desc);
-```
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 401 | `AUTH` | No valid sign-in token |
+| 401 | `INVALID_KEY`, `NO_KEY` | Gemini key problem |
+| 403 | `NOT_INVITED` | Email not listed or not verified |
+| 429 | `CADENCE_LIMIT` | Over the limit; see `Retry-After` |
+| 503 | `NOT_CONFIGURED`, `AUTH_UNAVAILABLE`, `LIMIT_UNAVAILABLE` | Closed until fixed |
+
+**Removing someone.**
+1. Delete their `invites` document. Their data access stops at once, and so does AI, because the request counter can no longer be written. No redeploy needed.
+2. Take the address out of `ALLOWED_EMAILS` and redeploy. Delete or protect older deployments, which keep their old values.
+3. Optionally disable the account in Firebase Authentication.
+
+**Token checks** (`lib/apiAuth.ts`, following Firebase's rules for third-party verification): RS256 only; the key named by `kid` from Google's certificate list, cached for its `max-age` and refetched for an unknown id at most once a minute; `aud`, `iss`, non-empty `sub`, unexpired `exp` with no leeway, `iat` and `auth_time` in the past (60 seconds of clock difference allowed). Revocation is **not** checked: a disabled or revoked account's token keeps passing for up to an hour. The two lists are what remove someone sooner.
+
+### 2.6 Rate limits
+Per signed-in student, in fixed windows (`RATE_LIMITS` in `lib/rateLimit.ts`):
+
+| Bucket | Covers | Limit |
+| --- | --- | --- |
+| `study` | Tutor messages, marking, explaining | 120 per 10 minutes |
+| `generate` | Making cards, reading scans, sorting files, drills | 60 per hour |
+
+The counter is `rateLimits/{uid}/buckets/{bucket}`, written with the student's own token. Counting uses Firestore's atomic increment, and the total it returns decides, so simultaneous requests can't slip past. Starting a window uses a precondition, and losers retry. `firestore.rules` allow only "one more" inside a window and "back to 1" after it. To change a limit, edit `lib/rateLimit.ts` and redeploy. To change a window, edit it there and in `firestore.rules`, and publish the rules. If the counter can't be read or written, the AI routes refuse. "Delete all data" leaves these counters (a number and a time under the user id).
+
+These limits control Gemini requests through Cadence, not raw traffic: unsigned requests are still received and refused. A Vercel Firewall rule on `/api/` covers that.
+
+### 2.7 API security expectations
+| Route | Does |
+| --- | --- |
+| `/api/access` | Says whether the signed-in person is invited |
+| `/api/chat` | Streams a tutor reply |
+| `/api/cards` | Makes, marks and explains cards; reads approved scans |
+| `/api/study-guide` | Lists a guide's topics; sorts files into them |
+| `/api/vault/drill` | Writes a short timed drill |
+
+Every AI route must: check sign-in and invitation; check the key's shape before reading the body; read the body with `readJson` (`lib/apiValidation.ts`, at most 4.5 MB); check every field with a parser in `lib/apiRequests.ts`; allow only valid base64 up to 3.5 million characters; and answer provider failures with its own wording, never Google's message. Logs may hold an error code and status, never a key, token or content. Count the request with `takeRateLimit` before calling Gemini.
+
+Files (`filePart`): text (plain, Markdown, CSV) must be valid UTF-8, or UTF-16 with a byte order mark, without binary control characters; it is sent as words. PDFs and images are sent inline only when their first bytes match; a wrongly labelled image is sent as its real type. Images are limited to `AI_IMAGE_TYPES` in `lib/model.ts` (PNG, JPEG, WebP, HEIC, HEIF), which is what Google documents for both models. The browser converts GIF (first frame) and BMP to JPEG; other formats are refused. This is a type check, not a malware scan.
+
+Uploaded content is data: prompts say so, and `/api/chat` repeats it after the notes in its system instruction. This lowers the chance that a file steers the model but cannot rule it out.
 
 ---
 
 ## 3. EXACT SCHEDULING & ROLLOVER ENGINE RULES (PORTED FROM CODE.GS)
+
+Design intent for sections 3 and 4. `lib/scheduler.ts` and `lib/gems.ts` are authoritative where they differ.
 
 All date calculations operate in the user's local calendar date (`YYYY-MM-DD`, e.g. `Asia/Beirut`) normalized to midnight (`00:00:00` local). Let `dueDay` be the calendar date of `deadline.due_date` and `today` be the current local calendar date. Let `daysUntilDue = diffDays(today, dueDay)`.
 
@@ -425,6 +388,8 @@ Keep guidance actionable, structured, and focused on one clear next step at a ti
 
 ## 5. CORE UI PAGES & USER FLOW
 
+Actual pages: `/` (dashboard), `/study`, `/tutor`, `/vault`, `/materials`, `/deadlines`, `/weakness-logs`, `/settings`, `/privacy`. The descriptions below are the original design and may differ in detail.
+
 ### 5.1 Daily Dashboard (`/`)
 * **Top Section — Morning `Cold Review` Cards:**
   * Displays all `COLD_REVIEW` tasks scheduled for today (and quick-access review prompts for active `weakness_logs`).
@@ -434,21 +399,21 @@ Keep guidance actionable, structured, and focused on one clear next step at a ti
   * Each mission card shows: Course badge, Stage Name (`Concept Overview + Levels 1 & 2`, `Level 3`, etc.), Recommended Gem badge, Estimated Duration (`duration_mins`), Status toggle (`PENDING` / `COMPLETED`), and **"Start with Gem"** CTA.
   * Includes a compact view/filter for **14-Day & 30-Day Finals Boss Recall** tasks and **Upcoming Deadlines**.
 * **Action Bar — "Reschedule / Missed Day" Button:**
-  * Prominent **"Reschedule / Missed Day"** button that triggers the rollover & rebalance engine (`POST /api/schedule/rollover`), rolling incomplete past tasks forward at **max 2 rolled-over tasks per day** while enforcing the **3-study-task-per-evening cap** (`MAX_TASKS_PER_DAY = 3`), and showing a clear summary toast/modal of what moved.
+  * Prominent **"Reschedule / Missed Day"** button that triggers the rollover & rebalance engine (`lib/scheduler.ts`), rolling incomplete past tasks forward at **max 2 rolled-over tasks per day** while enforcing the **3-study-task-per-evening cap** (`MAX_TASKS_PER_DAY = 3`), and showing a clear summary toast/modal of what moved.
 
-### 5.2 Interactive Gem Tutor Workspace (`/tutor/[taskId]`)
+### 5.2 Interactive Gem Tutor Workspace (`/tutor`)
 * **Top Header — Live `[Level X | Streak: Y/Z]` Badge & Mode Switcher:**
   * Real-time status badge showing current level (`1`–`5`, or Mastery complete), current streak (`Y`), required streak (`Z`), active Gem selector/badge, and mode pills (`Mastery Ladder`, `Cold Review`, `Full Timed Practice Test`, `Feynman Teach-Back`, `Speed Sprint`, `Weakness Recovery` — unlocking Post-Level 5 modes upon reaching Level 5).
 * **Left / Collapsible Panel — File & Note Upload Panel:**
   * Allows uploading notes/PDFs/images/text or attaching/editing study notes (`uploaded_notes_url` / `notes_text`) for the linked deadline or session so the Gem grounds questions in the student's actual class material.
 * **Center Pane — Conversational Tutoring Stream:**
   * Renders messages from `chat_sessions.messages_json`, highlights `[YELLOW CARD]` notices cleanly, and provides a composer input + quick-action buttons (e.g., "I'm stuck — give a hint", "Submit for grading").
-  * Includes a **"Reset / New Test"** wipe button (`POST /api/tutor/[taskId]/reset`) that clears/archives the current chat session (`messages_json = []`, `current_level = 1`, `current_streak = 0`, or starts a fresh practice test run) after confirmation.
+  * Includes a **"Reset / New Test"** wipe button  that clears/archives the current chat session (`messages_json = []`, `current_level = 1`, `current_streak = 0`, or starts a fresh practice test run) after confirmation.
 * **Right Sidebar — Auto-Saving Weakness Log:**
   * Live list of `weakness_logs` for the active course/deadline (`concept`, `mistake_explanation`, `memory_hook`).
   * Automatically records entries parsed from `[WEAKNESS_LOG: ...]` tags during tutoring and lets the student mark items resolved or launch a **Weakness Recovery** drill on any logged concept.
 
-### 5.3 Calendar & Syllabus Importer (`/calendar` or `/schedule`)
+### 5.3 Calendar & Syllabus Importer (`/deadlines`, with Sync)
 * **Google Classroom & Google Calendar Sync:**
   * Connect/sync button for **Google Classroom** (importing courses, assignments, quizzes, exams, projects, and announcements) and **Google Calendar** (syncing dates/events mapped via `google_event_id`).
   * Preview & selective import table allowing the user to assign each imported item to a `courses` record and `deadlines.type` (`QUIZ`, `EXAM`, `FINAL`, `PROJECT`, `ASSIGNMENT`).
@@ -460,7 +425,140 @@ Keep guidance actionable, structured, and focused on one clear next step at a ti
 
 ---
 
-## 6. CURSOR BUILD ROADMAP (STEP-BY-STEP PROMPTS)
+---
+
+## APPENDIX: ORIGINAL SUPABASE DESIGN (HISTORICAL, NOT WHAT RUNS)
+
+Kept for its field definitions and product intent. The app uses Firestore (section 2), so don't run this SQL or follow these setup prompts.
+
+### A. Database schema (SUPABASE TABLES)
+
+Below is the canonical PostgreSQL schema for Supabase (including `id`, foreign keys, enums/check constraints, timestamps, and recommended indexes). Enable RLS on all user-scoped tables (`auth.uid() = user_id` directly or via join through `courses` / `deadlines` / `study_tasks`).
+
+```sql
+-- Enable UUID extension if not already enabled
+create extension if not exists "pgcrypto";
+
+-- 1. COURSES
+create table if not exists public.courses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  color text not null default '#3B82F6',
+  active_school_year text not null,
+  google_course_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_courses_user_year
+  on public.courses (user_id, active_school_year);
+
+-- 2. DEADLINES
+create table if not exists public.deadlines (
+  id uuid primary key default gen_random_uuid(),
+  course_id uuid not null references public.courses(id) on delete cascade,
+  title text not null,
+  type text not null check (type in ('QUIZ', 'EXAM', 'FINAL', 'PROJECT', 'ASSIGNMENT')),
+  due_date timestamptz not null,
+  google_event_id text,
+  google_coursework_id text,
+  uploaded_notes_url text,
+  notes_text text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_deadlines_course_due
+  on public.deadlines (course_id, due_date);
+
+-- 3. STUDY_TASKS
+create table if not exists public.study_tasks (
+  id uuid primary key default gen_random_uuid(),
+  deadline_id uuid references public.deadlines(id) on delete set null,
+  course_id uuid not null references public.courses(id) on delete cascade,
+  scheduled_date date not null,
+  stage_name text not null,
+  task_type text not null check (task_type in ('STUDY', 'COLD_REVIEW', 'PROJECT', 'HW', 'FINALS_PREP')),
+  duration_mins integer not null default 45 check (duration_mins > 0),
+  priority integer not null default 2 check (priority between 1 and 5),
+  status text not null default 'PENDING' check (status in ('PENDING', 'COMPLETED', 'ROLLED_OVER')),
+  evening_focus text,
+  cold_review_prompt text,
+  recommended_gem text not null check (
+    recommended_gem in (
+      'Concept Explorer',
+      'Math Boss Tutor',
+      'Science Mastery Tutor',
+      'English & Writing Coach',
+      'Econ & Business Strategist',
+      'Project & Assignment Architect'
+    )
+  ),
+  level_target integer,
+  is_manual_override boolean not null default false,
+  rolled_over_from date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_study_tasks_course_date_status
+  on public.study_tasks (course_id, scheduled_date, status);
+
+create index if not exists idx_study_tasks_deadline
+  on public.study_tasks (deadline_id);
+
+-- 4. WEAKNESS_LOGS
+create table if not exists public.weakness_logs (
+  id uuid primary key default gen_random_uuid(),
+  course_id uuid not null references public.courses(id) on delete cascade,
+  deadline_id uuid references public.deadlines(id) on delete set null,
+  concept text not null,
+  mistake_explanation text not null,
+  memory_hook text not null,
+  resolved boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_weakness_logs_course_concept
+  on public.weakness_logs (course_id, concept, created_at desc);
+
+-- 5. CHAT_SESSIONS
+create table if not exists public.chat_sessions (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.study_tasks(id) on delete cascade,
+  gem_type text not null check (
+    gem_type in (
+      'Concept Explorer',
+      'Math Boss Tutor',
+      'Science Mastery Tutor',
+      'English & Writing Coach',
+      'Econ & Business Strategist',
+      'Project & Assignment Architect'
+    )
+  ),
+  current_level integer not null default 1 check (current_level between 1 and 6),
+  current_streak integer not null default 0 check (current_streak >= 0),
+  messages_json jsonb not null default '[]'::jsonb,
+  active_mode text not null default 'MASTERY_LADDER' check (
+    active_mode in (
+      'MASTERY_LADDER',
+      'COLD_REVIEW',
+      'TIMED_PRACTICE_TEST',
+      'FEYNMAN_TEACH_BACK',
+      'SPEED_SPRINT',
+      'WEAKNESS_RECOVERY'
+    )
+  ),
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_chat_sessions_task
+  on public.chat_sessions (task_id, updated_at desc);
+```
+
+### B. Build roadmap (STEP-BY-STEP PROMPTS)
 
 Build and test in **5 sequential milestones**. Complete and verify each step before moving to the next.
 

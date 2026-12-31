@@ -13,6 +13,7 @@ import { hasSource } from "@/lib/makeCards";
 import { cleanCards, dueCards, reviewCard, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
 import { upcomingTests } from "@/lib/testPlan";
 import TestPlan from "@/app/study/TestPlan";
+import { aiFetch } from "@/lib/apiClient";
 
 const BOX = "rounded-xl border border-[#27272A] bg-[#111114] p-4";
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-sm text-zinc-100";
@@ -128,7 +129,7 @@ export default function StudyPage() {
 
   const askAi = async (body: object): Promise<Reply> => {
     if (!geminiKey) throw new Error("Add your Gemini key on the tutor page first.");
-    const response = await fetch("/api/cards", {
+    const response = await aiFetch("/api/cards", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
       body: JSON.stringify(body),

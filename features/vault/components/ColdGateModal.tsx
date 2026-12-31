@@ -9,6 +9,7 @@ import { retrieveMaterials } from "../retrieval";
 import { UNASSIGNED, type VaultFile } from "../types";
 import { FIELD, pill } from "./QuickPaste";
 import { RetryToast, type Failure } from "./RetryToast";
+import { aiFetch } from "@/lib/apiClient";
 
 interface Question { question: string; answer: string; topic?: string }
 const SECONDS = 600;
@@ -59,7 +60,7 @@ export function ColdGateModal({ uid, files, classId, topicSlug, onClose }: Props
     setBusy(true);
     setFailure(null);
     try {
-      const res = await fetch("/api/vault/drill", {
+      const res = await aiFetch("/api/vault/drill", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-gemini-key": key ?? "" },
         body: JSON.stringify({ material, mixed }),

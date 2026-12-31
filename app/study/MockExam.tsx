@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { saveCard } from "@/lib/cardStore";
 import { reviewCard, type CardGrade, type StudyCard } from "@/lib/cards";
 import type { MockResult } from "@/lib/testPlan";
+import { aiFetch } from "@/lib/apiClient";
 
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B] disabled:opacity-40";
 const BOX = "space-y-2 rounded-xl border border-[#27272A] bg-[#111114] p-4";
@@ -108,7 +109,7 @@ export default function MockExam({ uid, storageKey, today, testDay, topics, shee
           setGrades((g) => ({ ...g, [card.id]: "MISSED" }));
           continue;
         }
-        const res = await fetch("/api/cards", {
+        const res = await aiFetch("/api/cards", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-gemini-key": geminiKey },
           body: JSON.stringify({ action: "check", question: card.question, answer: card.answer, typed }),

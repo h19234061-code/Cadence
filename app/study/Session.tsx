@@ -7,6 +7,7 @@ import { dueCards, reviewCard, type CardGrade, type StudyCard, type TopicMark } 
 import { readGeminiKey } from "@/lib/geminiKey";
 import { EXAM_DRILL, GUIDES } from "@/lib/subjects";
 import { isWorksheet, readingNotes, type Session as Planned, type Step } from "@/lib/session";
+import { aiFetch } from "@/lib/apiClient";
 
 const INPUT = "w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-sm text-zinc-100";
 const BUTTON = "rounded-lg border border-[#27272A] px-3 py-2 text-xs text-zinc-200 hover:bg-[#18181B] disabled:opacity-40";
@@ -156,7 +157,7 @@ export default function Session({ storageKey, uid, today, testDay, session, topi
     const id = card.id;
     setVerdict({ id, text: "Checking…" });
     try {
-      const res = await fetch("/api/cards", {
+      const res = await aiFetch("/api/cards", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-gemini-key": readGeminiKey() },
         body: JSON.stringify({ action: "check", question: card.question, answer: card.answer, typed: written }),
@@ -166,8 +167,10 @@ export default function Session({ storageKey, uid, today, testDay, session, topi
       if (!res.ok) throw new Error(data.error);
       const label = data.grade ? { GOT: "Got it", PARTLY: "Partly", MISSED: "Missed" }[data.grade] : "";
       setVerdict({ id, text: [label, data.feedback].filter(Boolean).join(": ") });
-    } catch {
-      setVerdict({ id, text: "The AI couldn't check it. Mark it yourself." });
+    } catch (err) {
+      // Says why: signed out, not invited, or over the limit.
+      const why = err instanceof Error && err.message ? `${err.message} ` : "";
+      setVerdict({ id, text: `${why}The AI couldn't check it. Mark it yourself.` });
     }
   };
 
