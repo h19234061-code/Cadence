@@ -393,7 +393,7 @@ function TutorWorkspaceInner() {
           messages: base.messages.slice(-40).map((m) => ({ role: m.role, text: m.text.slice(0, 8000) })),
           userMessage: userMsg.text,
           notesText: saved.notesText,
-          stageName: stageParam ?? undefined,
+          stageName: stageParam ?? taskContext?.stageName ?? undefined,
           weaknessLogs: activeCourseId
             ? weaknessLogs.filter((w) => w.course_id === activeCourseId)
             : weaknessLogs,
