@@ -124,3 +124,25 @@ test("keeps student notes and weakness history out of the system instruction", (
   const empty = buildGemContextMessage({});
   assert.equal(empty, "");
 });
+
+
+test("each tutor mode receives a distinct, actionable protocol", () => {
+  const expected: Array<[import("../gems.ts").TutorMode, RegExp]> = [
+    ["MASTERY_LADDER", /five-level mastery ladder/i],
+    ["COLD_REVIEW", /active-recall prompts/i],
+    ["TIMED_PRACTICE_TEST", /suggested time budget/i],
+    ["FEYNMAN_TEACH_BACK", /teach one important concept/i],
+    ["SPEED_SPRINT", /one per turn/i],
+    ["WEAKNESS_RECOVERY", /unresolved weakness entries/i],
+  ];
+
+  for (const [activeMode, instruction] of expected) {
+    const prompt = buildGemSystemInstruction({
+      gemName: "Concept Explorer",
+      activeMode,
+      currentLevel: 3,
+      currentStreak: 1,
+    });
+    assert.match(prompt, instruction);
+  }
+});
