@@ -49,6 +49,36 @@ describe("googleList pagination", () => {
     });
   });
 
+  it("marks a missing list field as incomplete instead of treating it as an empty list", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ nextPageToken: "" }))));
+
+    await expect(googleList<string>("https://example.test/items", "items", "token")).resolves.toEqual({
+      items: [],
+      ok: false,
+    });
+  });
+
+  it("marks invalid JSON as incomplete instead of throwing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{not-json")));
+
+    await expect(googleList<string>("https://example.test/items", "items", "token")).resolves.toEqual({
+      items: [],
+      ok: false,
+    });
+  });
+
+  it("marks a malformed next-page token as incomplete", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      items: ["first"],
+      nextPageToken: 42,
+    }))));
+
+    await expect(googleList<string>("https://example.test/items", "items", "token")).resolves.toEqual({
+      items: ["first"],
+      ok: false,
+    });
+  });
+
   it("preserves partial results but marks the list incomplete after a page error", async () => {
     let calls = 0;
     vi.stubGlobal("fetch", vi.fn(async () => {
