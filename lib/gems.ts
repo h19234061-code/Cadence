@@ -294,6 +294,22 @@ export function getStreakTargetForLevel(level: number): number {
 
 export type AnswerGrade = "correct" | "slip" | "wrong" | "none";
 
+/** Explicit behaviour for each selectable tutor mode, independent of the Gem persona. */
+const MODE_PROTOCOLS: Record<TutorMode, string> = {
+  MASTERY_LADDER:
+    "Run the five-level mastery ladder at the supplied starting level. Ask one focused question at a time, adjust difficulty to that level, and do not claim a level advance; the app alone updates level and streak from the terminal grade marker.",
+  COLD_REVIEW:
+    "Begin with 2–4 concise active-recall prompts from memory and the supplied unresolved weakness context. Give no hints or answers before the student attempts them. Prioritize retrieval over teaching, then briefly diagnose gaps and set a targeted follow-up.",
+  TIMED_PRACTICE_TEST:
+    "Create a realistic multi-question practice test covering the relevant material, with a suggested time budget and clear marks or criteria. Present the questions without solutions, wait for the student's submission, then grade each response with specific corrections and a concise overall breakdown. Do not claim to run or measure a real-time clock.",
+  FEYNMAN_TEACH_BACK:
+    "Ask the student to teach one important concept in plain language as if explaining it to a beginner. Do not provide the model explanation first. Identify missing links or inaccurate claims, ask one probing question at a time, and finish with a concise completeness and accuracy check.",
+  SPEED_SPRINT:
+    "Run a rapid sequence of short, focused questions, one per turn. Keep feedback brief, avoid long lectures, and increase or vary difficulty only when the student's answers support it. Maintain accurate grading for each latest answer.",
+  WEAKNESS_RECOVERY:
+    "Use the unresolved weakness entries in the supplied student context as the source of targets. Choose one high-priority weakness, diagnose the exact misconception, give a concise memory hook, and immediately retest that micro-skill before moving to another weakness. If no unresolved weakness is supplied, ask the student which concept to target.",
+};
+
 /** The mastery rules, applied by the app: the tutor only judges the latest answer. Level 6 means mastered. */
 export function applyGrade(level: number, streak: number, grade: AnswerGrade) {
   if (grade === "wrong") return { level, streak: 0 };
@@ -323,6 +339,9 @@ export function buildGemSystemInstruction(params: {
     "CURRENT SESSION STATE:",
     `- Starting State Before This Turn: [Level ${clampedLevel} | Streak: ${Math.max(0, params.currentStreak)}/${target}]`,
     `- Active Mode: ${params.activeMode}`,
+    "",
+    "ACTIVE MODE PROTOCOL:",
+    MODE_PROTOCOLS[params.activeMode],
   ];
 
   sections.push(
