@@ -381,8 +381,10 @@ export function parseTutorResponse(
   const startLevel = Math.min(6, Math.max(1, fallbackLevel));
   const yellowCardMatch = rawText.match(/\[YELLOW CARD(?:\s*[—–-]\s*([^\]]+))?\]/i);
   const tags = [...rawText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
-  // No tag means no change: a level is never awarded on the model's say-so.
-  let grade = (tags.at(-1)?.[1].toLowerCase() ?? "none") as AnswerGrade;
+  // Only one grade marker, on the final non-empty line, is authoritative. A marker
+  // quoted or echoed from study material must never advance or reset mastery progress.
+  const terminalGrade = /(?:^|\r?\n)\s*\[GRADE:\s*(correct|slip|wrong|none)\s*\]\s*$/.exec(rawText);
+  const grade = (tags.length === 1 && terminalGrade ? terminalGrade[1].toLowerCase() : "none") as AnswerGrade;
   if (grade === "correct" && yellowCardMatch) grade = "slip";
   const { level, streak } = applyGrade(startLevel, Math.max(0, fallbackStreak), grade);
   const streakTarget = getStreakTargetForLevel(level);
