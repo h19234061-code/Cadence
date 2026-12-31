@@ -117,6 +117,16 @@ function cleanName(name: string, fallback: string): string {
   return trimmed || fallback;
 }
 
+/** Returns the decoded byte length of canonical standard Base64, or null when malformed. */
+export function base64ByteLength(data: string): number | null {
+  if (!data || data.length % 4 !== 0) return null;
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data)) {
+    return null;
+  }
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return (data.length / 4) * 3 - padding;
+}
+
 /** Re-saves a large photo as a smaller JPEG. Other files come back unchanged. */
 export async function shrinkPhoto(file: File): Promise<File> {
   // Gemini doesn't read GIF or BMP, so those are converted whatever their size.
@@ -201,11 +211,14 @@ export async function saveFileMaterial(params: {
   dataBase64: string;
 }): Promise<MaterialRecord> {
   const firestore = requireDb();
-  if (!params.dataBase64) {
-    throw new MaterialError("That file is empty.");
+  if (!Number.isSafeInteger(params.sizeBytes) || params.sizeBytes <= 0 || !params.dataBase64) {
+    throw new MaterialError("That file is empty or has invalid size information.");
   }
   if (params.sizeBytes > MATERIAL_MAX_FILE_BYTES) {
     throw new MaterialError("That file is over 2.5 MB. Try fewer pages or a smaller file.");
+  }
+  if (base64ByteLength(params.dataBase64) !== params.sizeBytes) {
+    throw new MaterialError("That file couldn't be read correctly. Please upload it again.");
   }
   const existing = await fetchMaterials(params.uid);
   if (usedBytes(existing) + params.sizeBytes > MATERIAL_TOTAL_LIMIT_BYTES) {
