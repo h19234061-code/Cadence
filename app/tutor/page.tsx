@@ -47,7 +47,7 @@ import {
   type UploadToSave,
 } from "@/components/tutor/NotesUploadPanel";
 import { WeaknessSidebar } from "@/components/tutor/WeaknessSidebar";
-import { TimedTestTimer } from "@/components/tutor/TimedTestTimer";
+import { clearTimedTestTimer, TimedTestTimer } from "@/components/tutor/TimedTestTimer";
 import {
   addWeaknessLogs,
   fetchChatSession,
@@ -656,6 +656,7 @@ function TutorWorkspaceInner() {
           notesText,
         });
       }
+      clearTimedTestTimer(sessionId);
       setTimerResetSignal((value) => value + 1);
       setAutoSaveToast("Session reset. Back to Level 1.");
     } catch (err) {
