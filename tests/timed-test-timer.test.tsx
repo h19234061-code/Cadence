@@ -18,6 +18,7 @@ describe("timed practice test timer", () => {
   it("starts the selected duration and invokes test generation", () => {
     const onStart = vi.fn();
     render(<TimedTestTimer sessionId="session-a" onStart={onStart} />);
+    act(() => vi.advanceTimersByTime(0));
     fireEvent.change(screen.getByLabelText("Time limit"), { target: { value: "15" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
 
@@ -27,6 +28,7 @@ describe("timed practice test timer", () => {
 
   it("counts down from an absolute deadline and reports when time is up", () => {
     render(<TimedTestTimer sessionId="session-b" onStart={() => {}} />);
+    act(() => vi.advanceTimersByTime(0));
     fireEvent.change(screen.getByLabelText("Time limit"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
 
@@ -41,12 +43,14 @@ describe("timed practice test timer", () => {
   it("restores an active timer after the same tab reloads", () => {
     const onStart = vi.fn();
     const first = render(<TimedTestTimer sessionId="session-c" onStart={onStart} />);
+    act(() => vi.advanceTimersByTime(0));
     expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Time limit"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
     first.unmount();
 
     render(<TimedTestTimer sessionId="session-c" onStart={onStart} />);
+    act(() => vi.advanceTimersByTime(0));
     expect(screen.getByTestId("timed-test-countdown").textContent).toBe("20:00");
     expect(screen.getByText(/continues if you reload this tab/)).toBeTruthy();
   });
@@ -54,6 +58,7 @@ describe("timed practice test timer", () => {
   it("clears the saved timer when a new tutor session is reset", () => {
     const onStart = vi.fn();
     const view = render(<TimedTestTimer sessionId="session-d" resetSignal={0} onStart={onStart} />);
+    act(() => vi.advanceTimersByTime(0));
     expect(screen.getByRole("button", { name: "Generate & start" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Generate & start" }));
     view.rerender(<TimedTestTimer sessionId="session-d" resetSignal={1} onStart={onStart} />);
