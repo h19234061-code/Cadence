@@ -31,6 +31,31 @@ describe("streamed tutor replies", () => {
     expect(visibleSoFar("The interval [0, 1] is closed.")).toBe("The interval [0, 1] is closed.");
   });
 
+  it("preserves grading examples inside fenced code while hiding real tutor metadata", () => {
+    const markdown = [
+      "Here is the marker syntax:",
+      "```text",
+      "[GRADE: correct]",
+      "[YELLOW CARD — example only]",
+      '[WEAKNESS_LOG: concept="Fake" | mistake="Example" | hook="Example"]',
+      "```",
+      "A second example:",
+      "~~~txt",
+      "[GRADE: wrong]",
+      "~~~",
+      "The actual answer is correct.",
+      "[GRADE: correct]",
+    ].join("\n");
+
+    const visible = visibleSoFar(markdown);
+    expect(visible).toContain("[GRADE: correct]");
+    expect(visible).toContain("[YELLOW CARD — example only]");
+    expect(visible).toContain('[WEAKNESS_LOG: concept="Fake"');
+    expect(visible).toContain("[GRADE: wrong]");
+    expect(visible).toContain("The actual answer is correct.");
+    expect(visible).not.toContain("The actual answer is correct.\n[GRADE: correct]");
+  });
+
   it("shows text as it arrives and grades the whole reply", async () => {
     vi.stubGlobal("fetch", async () => google("Right.\n", "[GRADE: correct]"));
     const seen: string[] = [];
