@@ -7,6 +7,7 @@ import { buildScheduleForDeadlines } from "@/lib/scheduler";
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   save: vi.fn(),
+  saveClasses: vi.fn(),
   words: [] as string[],
   offClasses: [] as string[],
   vault: vi.fn(),
@@ -28,7 +29,7 @@ vi.mock("@/lib/settings", () => ({
     ignore_keywords: mocks.words, ignored_event_ids: [],
     ignored_class_ids: mocks.offClasses, classroom_classes: [{ id: "g1", name: "History" }],
   }),
-  saveClassroomClasses: async () => {},
+  saveClassroomClasses: mocks.saveClasses,
 }));
 vi.mock("@/features/vault/announcements", () => ({
   fetchAnnouncements: async () => ({ status: "ok", items: [] }),
@@ -86,6 +87,7 @@ beforeEach(() => {
     deadline: { id: p.googleEventId, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
     tasks: p.existingTasks,
   }));
+  mocks.saveClasses.mockReset().mockResolvedValue(undefined);
   mocks.save.mockReset().mockImplementation(async (p) => {
     mocks.snap = { ...mocks.snap, tasks: p.nextTasks };
     return p.nextTasks;
@@ -219,6 +221,19 @@ describe("study guides and the Vault", () => {
 });
 
 describe("sync failures", () => {
+
+  it("does not replace the remembered class list when the Classroom list request fails", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes("/courses?")) return new Response("unavailable", { status: 503 });
+      return new Response(JSON.stringify({}));
+    });
+
+    const result = await run();
+    expect(result.failedSources).toContain("Classroom");
+    expect(mocks.saveClasses).not.toHaveBeenCalled();
+  });
+
   it("says the sync is incomplete instead of up to date", async () => {
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
