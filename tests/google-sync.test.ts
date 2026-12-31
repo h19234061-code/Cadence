@@ -127,6 +127,26 @@ describe("calendar events", () => {
   });
 });
 
+describe("calendar pagination page cap", () => {
+  it("stops after 20 pages and reports an incomplete calendar sync", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [{ id: "c", summary: "School" }] }));
+      if (url.includes("/events")) {
+        calls += 1;
+        return new Response(JSON.stringify({ items: [], nextPageToken: `page-${calls}` }));
+      }
+      if (url.includes("/courses?")) return new Response(JSON.stringify({ courses: [] }));
+      return new Response(JSON.stringify({}));
+    });
+
+    const result = await run();
+    expect(calls).toBe(20);
+    expect(result.failedSources).toContain("School");
+    expect(describeSyncResult(result)).toContain("Sync incomplete");
+  });
+});
+
 describe("calendar pagination safety", () => {
   it("stops and reports an incomplete sync when Google repeats a page token", async () => {
     let calls = 0;
