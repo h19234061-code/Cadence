@@ -6,10 +6,21 @@ service cloud.firestore {
     // Invited people only. The owner adds one document per person in the Firebase
     // console: collection "invites", document ID = their email in lower case.
     // Nobody can add, change or list invitations through the app.
-    function invited() {
+    function hasInvite() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()));
+    }
+
+    function invited() {
+      return hasInvite()
+        && !exists(/databases/$(database)/documents/revokedUsers/$(request.auth.uid));
+    }
+
+    function verifiedOwner(userId) {
+      return request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
     }
 
     // A person can check their own invitation, and nothing else about the list.
@@ -17,6 +28,17 @@ service cloud.firestore {
       allow get: if request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email.lower() == email;
+    }
+
+    // Permanent tombstone prevents an already-issued ID token from regaining access
+    // after the Firebase Auth user is deleted. Only the owner can create/read it.
+    // Updates and deletes are intentionally impossible from the client.
+    match /revokedUsers/{userId} {
+      allow get: if verifiedOwner(userId);
+      allow create: if verifiedOwner(userId)
+        && hasInvite()
+        && request.resource.data.keys().hasOnly(['revokedAt'])
+        && request.resource.data.revokedAt == request.time;
     }
 
     // Each invited user can access only the collections Cadence actually uses.
