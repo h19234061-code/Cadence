@@ -125,6 +125,7 @@ export function MoodleConnect({ uid }: MoodleConnectProps) {
           : "Couldn't connect to Moodle or import assignments. Check the site, token, and Moodle CORS settings."
       );
     } finally {
+      setToken("");
       setBusy(false);
     }
   };
