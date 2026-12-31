@@ -143,6 +143,7 @@ test("each tutor mode receives a distinct, actionable protocol", () => {
       currentLevel: 3,
       currentStreak: 1,
     });
+    assert.match(prompt, /takes precedence over conflicting default pacing instructions/i);
     assert.match(prompt, instruction);
   }
 });

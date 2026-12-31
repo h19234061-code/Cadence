@@ -340,7 +340,7 @@ export function buildGemSystemInstruction(params: {
     `- Starting State Before This Turn: [Level ${clampedLevel} | Streak: ${Math.max(0, params.currentStreak)}/${target}]`,
     `- Active Mode: ${params.activeMode}`,
     "",
-    "ACTIVE MODE PROTOCOL:",
+    "ACTIVE MODE PROTOCOL (takes precedence over conflicting default pacing instructions):",
     MODE_PROTOCOLS[params.activeMode],
   ];
 
