@@ -36,9 +36,9 @@ Outside `users/` are the request counters in `rateLimits/{uid}` (section 2.6) an
 `lib/accountData.ts` lists the same collections for "delete everything". A new collection must be added there.
 
 ### 2.2 Security rules (`firestore.rules`)
-A person can read and write `users/{their uid}/**`, and move their request counter forward, only if they are **invited**: their token has a verified email and a document `invites/{that email, lower case}` exists. A person may `get` their own invite document; nobody can list, add, change or delete invites through the app. Everything else is denied. The owner manages invites in the Firebase console.
+A person can read and delete only their own documents in Cadence's known user collections, and create or update documents there only when the document has at most 60 fields. The allowlist covers courses, deadlines, tasks, weakness logs, chats, settings, materials, cards, test plans, Vault classes and the Vault index, including their nested files and chunks. Unknown collections and everything outside the documented paths are denied. This is a structural guard, not full field-by-field type validation; the rate-limit counters have their own strict schema.
 
-The rules check ownership and invitation only: they don't validate field types or sizes. Each check reads the invite document, which counts towards Firestore's free daily reads. Test with `npm run test:rules` (needs Java 21 and a download of the Firestore emulator; the Firebase CLI is fetched at a pinned version by `npx`).
+A person may `get` only their own invite document; nobody can list, add, change or delete invites through the app. Every protected API request also checks that live invite document, so removing it blocks AI/API access even while the ID token is otherwise valid. The owner manages invites in the Firebase console. These checks read the invite document and count towards Firestore's free daily reads. Test with `npm run test:rules` (needs Java 21 and a download of the Firestore emulator; the Firebase CLI is fetched at a pinned version by `npx`).
 
 ### 2.3 Environment variables
 * `NEXT_PUBLIC_FIREBASE_*` identify the Firebase project. They are public by design; the rules protect the data.
@@ -53,9 +53,9 @@ Trade-offs: the key is gone when the tab or installed app closes, so students pa
 
 ### 2.5 Who may use the AI routes
 * **Sign-in.** Every request carries a Firebase ID token (`lib/apiClient.ts`). `lib/apiAuth.ts` checks its signature against Google's public keys, its project, issuer and times. No service account or Admin SDK is used.
-* **Invitation.** The token's verified email must be in `ALLOWED_EMAILS`, a server-only variable (addresses separated by commas, spaces or new lines; capitals don't matter). If the list is missing or any entry isn't an address, every request is refused. Never give it a `NEXT_PUBLIC_` prefix.
+* **Invitation.** The token's verified email must be in `ALLOWED_EMAILS`, a server-only variable (addresses separated by commas, spaces or new lines; capitals don't matter), and its live `invites/{email}` document must exist. Both checks run on every protected API request. If the list is missing or any entry isn't an address, every request is refused. Never give it a `NEXT_PUBLIC_` prefix.
 * **The whole app.** `components/AccessGate.tsx` calls `/api/access`, which requires both lists, before any page with private data is shown (`/privacy` is public). This is the screen, not the lock: the data is protected by the rules and the AI by the routes. A passed check is remembered in the browser so an invited student can open the app offline.
-* **Signing out and deleting the account** (`lib/deviceData.ts`, `components/DeviceGate.tsx`) write a job to `localStorage` first. Other tabs close their database, then one tab checks for unsynced writes, signs out and removes the offline copy and Cadence's storage (today's AI request count is kept). The app stays closed until this ends, so a retry can't meet a newer session; a job that finds a different session deletes nothing. Events from other tabs never delete shared storage.
+* **Signing out and deleting the account** (`lib/deviceData.ts`, `components/DeviceGate.tsx`) write a job to `localStorage` first. Other tabs close their database, then one tab checks for unsynced writes, signs out and removes the offline copy and Cadence's storage (today's AI request count is kept). The app stays closed until this ends, so a retry can't meet a newer session; a job that finds a different session deletes nothing. Browsers without Web Locks fail closed rather than risk racing another tab.
 
 **Two lists, keep them the same.** Firestore rules can't read environment variables, so each friend is added twice:
 1. `ALLOWED_EMAILS` (Vercel), checked by every API route. It decides.
@@ -72,7 +72,7 @@ Trade-offs: the key is gone when the tab or installed app closes, so students pa
 | 503 | `NOT_CONFIGURED`, `AUTH_UNAVAILABLE`, `LIMIT_UNAVAILABLE` | Closed until fixed |
 
 **Removing someone.**
-1. Delete their `invites` document. Their data access stops at once, and so does AI, because the request counter can no longer be written. No redeploy needed.
+1. Delete their `invites` document. Their Firestore data access and all protected API/AI requests are refused on the next request, even if their current ID token has not expired. No redeploy needed.
 2. Take the address out of `ALLOWED_EMAILS` and redeploy. Delete or protect older deployments, which keep their old values.
 3. Optionally disable the account in Firebase Authentication.
 
@@ -91,6 +91,8 @@ The counter is `rateLimits/{uid}/buckets/{bucket}`, written with the student's o
 These limits control Gemini requests through Cadence, not raw traffic: unsigned requests are still received and refused. A Vercel Firewall rule on `/api/` covers that.
 
 ### 2.7 API security expectations
+
+The app sends baseline security response headers on every route: HSTS, content-type sniffing protection, frame denial, a strict-origin referrer policy and a permissions policy disabling camera, microphone and geolocation. A Content Security Policy is not set yet; add one only after testing the Firebase/Google popup and AI flows.
 | Route | Does |
 | --- | --- |
 | `/api/access` | Says whether the signed-in person is invited |
@@ -100,6 +102,8 @@ These limits control Gemini requests through Cadence, not raw traffic: unsigned 
 | `/api/vault/drill` | Writes a short timed drill |
 
 Every AI route must: check sign-in and invitation; check the key's shape before reading the body; read the body with `readJson` (`lib/apiValidation.ts`, at most 4.5 MB); check every field with a parser in `lib/apiRequests.ts`; allow only valid base64 up to 3.5 million characters; and answer provider failures with its own wording, never Google's message. Logs may hold an error code and status, never a key, token or content. Count the request with `takeRateLimit` before calling Gemini.
+
+Run `npm run check` for the full local verification: dependency audit (high severity threshold), unit tests, lint, TypeScript, production build and Firestore emulator rules tests. GitHub Actions runs the same check on pushes to `main` and `phase-2-security` and on pull requests. Dependabot checks npm and GitHub Actions updates weekly.
 
 Files (`filePart`): text (plain, Markdown, CSV) must be valid UTF-8, or UTF-16 with a byte order mark, without binary control characters; it is sent as words. PDFs and images are sent inline only when their first bytes match; a wrongly labelled image is sent as its real type. Images are limited to `AI_IMAGE_TYPES` in `lib/model.ts` (PNG, JPEG, WebP, HEIC, HEIF), which is what Google documents for both models. The browser converts GIF (first frame) and BMP to JPEG; other formats are refused. This is a type check, not a malware scan.
 
