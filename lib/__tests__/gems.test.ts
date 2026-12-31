@@ -223,3 +223,11 @@ test("ignores grading and weakness metadata inside fenced code examples", () => 
   assert.equal(mixed.weaknessLogs.length, 0);
   assert.match(mixed.cleanText, /\[GRADE: correct\]/);
 });
+
+
+test("requires a grade marker to stay on one line", () => {
+  const parsed = parseTutorResponse("Correct.\\n[GRADE:\\ncorrect]", 2, 1);
+  assert.equal(parsed.level, 2);
+  assert.equal(parsed.streak, 1);
+  assert.match(parsed.cleanText, /\[GRADE:/);
+});
