@@ -656,7 +656,8 @@ export async function syncGoogleCalendarAndClassroom(
       });
     }
 
-    for (const cw of work.items) {
+    // Without a complete submissions list, don't create tasks that may already be turned in.
+    for (const cw of turnedIn.ok ? work.items : []) {
       const cwTitle = (cw.title ?? "").trim();
       // Teachers' coursework is real work: only the person's own words skip it.
       if (!cwTitle || matchesIgnoreWord(cwTitle, userKeywords)) continue;
