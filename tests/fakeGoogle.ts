@@ -55,8 +55,10 @@ export function fakeGoogle() {
     counters,
     firestoreStatus: 0,
     inviteStatus: 0,
+    revocationStatus: 0,
     tokensSeen: [] as string[],
     invites: new Set(["alice@example.com", "bob@example.com"]),
+    revokedUsers: new Set<string>(),
     keys: { k1: pem(pair) } as Record<string, string>,
     keyFetches: 0,
     /** What Google's key list looks like after it adds a key. */
@@ -76,6 +78,11 @@ export function fakeGoogle() {
     if (invite) {
       if (state.inviteStatus) return new Response("{}", { status: state.inviteStatus });
       return new Response("{}", { status: state.invites.has(decodeURIComponent(invite)) ? 200 : 404 });
+    }
+    const revoked = /\\/documents\\/revokedUsers\\/(.+)$/.exec(url)?.[1];
+    if (revoked) {
+      if (state.revocationStatus) return new Response("{}", { status: state.revocationStatus });
+      return new Response("{}", { status: state.revokedUsers.has(decodeURIComponent(revoked)) ? 200 : 404 });
     }
     if (state.firestoreStatus) return new Response("{}", { status: state.firestoreStatus });
     if (!url.endsWith(":commit")) {
