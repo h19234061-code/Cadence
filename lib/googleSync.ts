@@ -361,8 +361,9 @@ export async function googleList<T>(
     if (!data || typeof data !== "object" || Array.isArray(data)) return { items, ok: false };
     const pageData = data as Record<string, unknown>;
     const pageItems = pageData[key];
-    if (!Array.isArray(pageItems)) return { items, ok: false };
-    items.push(...(pageItems as T[]));
+    // Google omits empty repeated fields; accept omission as an empty page.
+    if (pageItems !== undefined && !Array.isArray(pageItems)) return { items, ok: false };
+    if (Array.isArray(pageItems)) items.push(...(pageItems as T[]));
     if (pageData.nextPageToken !== undefined && typeof pageData.nextPageToken !== "string") {
       return { items, ok: false };
     }
