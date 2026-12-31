@@ -1,6 +1,6 @@
 import { hasSource } from "@/lib/makeCards";
 import { describe, expect, it } from "vitest";
-import { cleanCards, dueCards, reviewCard, type StudyCard } from "@/lib/cards";
+import { cleanCards, dueCards, reviewCard, reviewReason, type StudyCard } from "@/lib/cards";
 
 const card: StudyCard = { id: "a", course_id: "c", question: "q", answer: "a", interval_days: 0, due: "2026-12-28", last: null };
 
@@ -84,5 +84,14 @@ describe("adaptive review history", () => {
     const repeated = reviewCard(first, "GOT", "2026-12-31");
     expect(repeated.interval_days).toBe(first.interval_days);
     expect(repeated.due).toBe(first.due);
+  });
+});
+
+
+describe("review explanations", () => {
+  it("explains weak and missed cards before the learner answers", () => {
+    expect(reviewReason({ ...card, mark: "RED" }, "2026-12-31")).toContain("marked as weak");
+    expect(reviewReason({ ...card, last: "MISSED" }, "2026-12-31")).toContain("missed recently");
+    expect(reviewReason({ ...card, last: "PARTLY" }, "2026-12-31")).toContain("incomplete");
   });
 });
