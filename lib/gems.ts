@@ -426,11 +426,11 @@ export function parseTutorResponse(
     const mistake = (mistakeMatch?.[1] ?? mistakeMatch?.[2] ?? mistakeMatch?.[3] ?? "").trim();
     const hook = (hookMatch?.[1] ?? hookMatch?.[2] ?? hookMatch?.[3] ?? "").trim();
 
-    if (concept && (mistake || hook)) {
+    if (concept && (mistake || hook) && weaknessLogs.length < 8) {
       weaknessLogs.push({
-        concept,
-        mistake_explanation: mistake || "Conceptual error diagnosed during tutoring.",
-        memory_hook: hook || "Review the core rule before retrying.",
+        concept: concept.slice(0, 200),
+        mistake_explanation: (mistake || "Conceptual error diagnosed during tutoring.").slice(0, 500),
+        memory_hook: (hook || "Review the core rule before retrying.").slice(0, 300),
       });
     }
   }
