@@ -340,23 +340,41 @@ async function mapLimit<T, R>(items: T[], work: (item: T) => Promise<R>): Promis
 // ----------------------------------------------------------------- classroom
 
 /** Reads every page of a Classroom list. `ok` is false when any page fails. */
-async function googleList<T>(
+export async function googleList<T>(
   url: string,
   key: string,
   token: string
 ): Promise<{ items: T[]; ok: boolean }> {
   const items: T[] = [];
   let page = "";
+  let complete = false;
   for (let n = 0; n < 20; n += 1) {
     const join = url.includes("?") ? "&" : "?";
     const res = await googleGet(page ? `${url}${join}pageToken=${encodeURIComponent(page)}` : url, token);
     if (!res.ok) return { items, ok: false };
-    const data = (await res.json()) as Record<string, unknown>;
-    items.push(...((data[key] as T[] | undefined) ?? []));
-    page = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
-    if (!page) break;
+    let data: unknown;
+    try {
+      data = await res.json();
+    } catch {
+      return { items, ok: false };
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return { items, ok: false };
+    const pageData = data as Record<string, unknown>;
+    const pageItems = pageData[key];
+    // Google omits empty repeated fields; accept omission as an empty page.
+    if (pageItems !== undefined && !Array.isArray(pageItems)) return { items, ok: false };
+    if (Array.isArray(pageItems)) items.push(...(pageItems as T[]));
+    if (pageData.nextPageToken !== undefined && typeof pageData.nextPageToken !== "string") {
+      return { items, ok: false };
+    }
+    page = typeof pageData.nextPageToken === "string" ? pageData.nextPageToken : "";
+    if (!page) {
+      complete = true;
+      break;
+    }
   }
-  return { items, ok: true };
+  // A page cap must not make a truncated list look like a complete sync.
+  return { items, ok: complete };
 }
 
 /** IDs of coursework in this class that the student already turned in. */
@@ -587,12 +605,16 @@ export async function syncGoogleCalendarAndClassroom(
     });
   };
 
-  if (!activeCourses.ok) failed.add("Classroom");
-  // Not awaited: a slow save here shouldn't hold up the sync.
-  void saveClassroomClasses(
-    uid,
-    activeCourses.items.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
-  ).catch(() => {});
+  if (!activeCourses.ok) {
+    failed.add("Classroom");
+  } else {
+    // Never replace the remembered class list with a partial result from a failed or capped page.
+    // Not awaited: a slow save here shouldn't hold up the sync.
+    void saveClassroomClasses(
+      uid,
+      activeCourses.items.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
+    ).catch(() => {});
+  }
   const wanted = activeCourses.items.flatMap((gc) => {
     const gcId = gc.id;
     const gcName = (gc.name ?? "").trim();
@@ -645,7 +667,8 @@ export async function syncGoogleCalendarAndClassroom(
       });
     }
 
-    for (const cw of work.items) {
+    // Without a complete submissions list, don't create tasks that may already be turned in.
+    for (const cw of turnedIn.ok ? work.items : []) {
       const cwTitle = (cw.title ?? "").trim();
       // Teachers' coursework is real work: only the person's own words skip it.
       if (!cwTitle || matchesIgnoreWord(cwTitle, userKeywords)) continue;
