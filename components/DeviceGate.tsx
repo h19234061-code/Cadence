@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { terminate } from "firebase/firestore";
 import { auth, db, deleteCurrentAuthUser, signOutUser } from "@/lib/firebase";
-import { deleteAllUserData } from "@/lib/accountData";
+import { deleteAllUserData, revokeUserAccount } from "@/lib/accountData";
 import {
   holdTabLock,
   rawJob,
@@ -35,6 +35,7 @@ const deps = (confirmLoss: JobDeps["confirmLoss"]): JobDeps => ({
   },
   signOut: signOutUser,
   deleteServerData: async (uid) => void (await deleteAllUserData(uid)),
+  revokeAccount: revokeUserAccount,
   deleteAuthUser: deleteCurrentAuthUser,
   confirmLoss,
 });
