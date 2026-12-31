@@ -151,20 +151,42 @@ export async function fetchMaterials(uid: string, courseId?: string, cached = fa
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+const INCOMPLETE_FILE_MESSAGE = "That file looks incomplete. Delete it and upload it again.";
+
+/**
+ * Joins stored chunks only when every expected chunk is present, correctly indexed and non-empty.
+ * Checking count alone can silently accept duplicate/malformed indexes and corrupt the file.
+ */
+export function joinMaterialChunks(
+  chunks: Array<{ id: string; index?: unknown; data?: unknown }>,
+  expectedCount: number
+): string {
+  if (!Number.isSafeInteger(expectedCount) || expectedCount < 1 || chunks.length !== expectedCount) {
+    throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
+  }
+
+  const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
+  const pieces: string[] = [];
+  for (let index = 0; index < expectedCount; index += 1) {
+    const chunk = byId.get(String(index).padStart(3, "0"));
+    if (!chunk || chunk.index !== index || typeof chunk.data !== "string" || chunk.data.length === 0) {
+      throw new MaterialError(INCOMPLETE_FILE_MESSAGE);
+    }
+    pieces.push(chunk.data);
+  }
+  return pieces.join("");
+}
+
 /** Loads a saved file and returns it as base64, ready to send to the tutor. */
 export async function loadMaterialFile(uid: string, material: MaterialRecord): Promise<string> {
   const firestore = requireDb();
   const snap = await getDocs(
     collection(firestore, "users", uid, "materials", material.id, "chunks")
   );
-  const pieces = snap.docs
-    .map((d) => d.data() as { index?: number; data?: string })
-    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-    .map((p) => p.data ?? "");
-  if (pieces.length !== material.chunk_count) {
-    throw new MaterialError("That file looks incomplete. Delete it and upload it again.");
-  }
-  return pieces.join("");
+  return joinMaterialChunks(
+    snap.docs.map((d) => ({ id: d.id, ...(d.data() as { index?: unknown; data?: unknown }) })),
+    material.chunk_count
+  );
 }
 
 // ------------------------------------------------------------------- writing
