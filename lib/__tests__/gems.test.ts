@@ -173,3 +173,15 @@ test("accepts only standalone Yellow Card and weakness marker lines", () => {
   assert.equal(standalone.weaknessLogs[0].concept, "Sign handling");
   assert.equal(standalone.streak, 1);
 });
+
+
+test("duplicate standalone Yellow Card markers cannot award a correct streak", () => {
+  const parsed = parseTutorResponse(
+    'Your method is sound.\\n[YELLOW CARD — Minor slip]\\n[YELLOW CARD — Repeated marker]\\n[GRADE: correct]',
+    2,
+    1
+  );
+  assert.equal(parsed.hasYellowCard, true);
+  assert.equal(parsed.level, 2);
+  assert.equal(parsed.streak, 1);
+});
