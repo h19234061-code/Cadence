@@ -101,6 +101,9 @@ describe.runIf(hasEmulator)("firestore.rules vault ownership assertions", () => 
   it("allows a user to create a permanent revocation marker, then blocks their data", async () => {
     const aliceDb = testEnv.authenticatedContext("alice", { email: "alice@example.com", email_verified: true }).firestore();
     const marker = doc(aliceDb, "revokedUsers/alice");
+    // The access gate must distinguish an absent tombstone (404) from a denied read.
+    // This is the normal state for every active account.
+    await assertSucceeds(getDoc(marker));
     await assertSucceeds(setDoc(doc(aliceDb, "users/alice/courses/a"), { title: "Chemistry" }));
     await assertSucceeds(setDoc(marker, { revokedAt: serverTimestamp() }));
     await assertSucceeds(getDoc(marker));
