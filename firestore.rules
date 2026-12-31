@@ -57,11 +57,29 @@ service cloud.firestore {
       return request.resource.data.keys().size() <= 60;
     }
 
-    match /users/{userId}/{collectionName}/{document=**} {
+    // Top-level user documents only. Nested paths are granted separately below,
+    // so an arbitrary subcollection cannot be created and survive account deletion.
+    match /users/{userId}/{collectionName}/{documentId} {
       allow read, delete: if ownData(userId) && knownUserCollection(collectionName);
       allow create, update: if ownData(userId)
         && knownUserCollection(collectionName)
         && boundedUserDocument();
+    }
+
+    // The only nested user data paths used by the app.
+    match /users/{userId}/materials/{materialId}/chunks/{chunkId} {
+      allow read, delete: if ownData(userId);
+      allow create, update: if ownData(userId) && boundedUserDocument();
+    }
+
+    match /users/{userId}/classes/{classId}/topics/{topicId} {
+      allow read, delete: if ownData(userId);
+      allow create, update: if ownData(userId) && boundedUserDocument();
+    }
+
+    match /users/{userId}/classes/{classId}/topics/{topicId}/files/{fileId} {
+      allow read, delete: if ownData(userId);
+      allow create, update: if ownData(userId) && boundedUserDocument();
     }
 
     // AI request counters. A student can read their own and move it forward only:
