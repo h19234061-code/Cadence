@@ -180,13 +180,17 @@ describe("a deletion that fails", () => {
 describe("account deletion", () => {
   it("deletes server data, the sign-in and this browser's data", async () => {
     lib.requestJob("delete", alice);
-    const d = deps();
+    const order: string[] = [];
+    const d = deps({
+      revokeAccount: vi.fn(async () => void order.push("revoke")),
+      deleteAuthUser: vi.fn(async () => void order.push("auth")),
+    });
     const outcome = await lib.runJob(d, true);
     expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("access was revoked") });
     expect(store.wait).toHaveBeenCalledWith(db);
     expect(d.deleteServerData).toHaveBeenCalledWith("alice");
     expect(d.revokeAccount).toHaveBeenCalledWith("alice");
-    expect(d.revokeAccount.mock.invocationCallOrder[0]).toBeLessThan(d.deleteAuthUser.mock.invocationCallOrder[0]);
+    expect(order).toEqual(["revoke", "auth"]);
     expect(store.clear).toHaveBeenCalledOnce();
   });
 
