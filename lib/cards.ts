@@ -2,6 +2,8 @@ export type CardGrade = "GOT" | "PARTLY" | "MISSED";
 
 export type TopicMark = "RED" | "YELLOW" | "GREEN";
 
+import { scheduleAdaptiveReview, type AdaptiveReviewState } from "@/lib/adaptiveReview";
+
 export interface CardContent {
   question: string;
   /** The key points a correct answer needs. */
@@ -29,6 +31,91 @@ export interface StudyCard extends CardContent {
   /** YYYY-MM-DD */
   due: string;
   last: CardGrade | null;
+  /** Evidence-based review history used by the adaptive scheduler. Older cards are upgraded on review. */
+  learning?: AdaptiveReviewState;
+}
+
+const MAX_GAP = 14;
+
+export function plusDays(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Missed comes back tomorrow, partly after a short gap, got it after a longer one. */
+export function reviewCard(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
+  const reviewed = trackMistake(schedule(card, grade, today, testDay), grade, today);
+  const next = card.unseen ? { ...reviewed, unseen: false } : reviewed;
+  return grade === "MISSED" ? { ...next, misses: (card.misses ?? 0) + 1 } : next;
+}
+
+/** Keeps a missed question on the mistake list, and coming back daily, until it's proven. */
+function trackMistake(card: StudyCard, grade: CardGrade, today: string): StudyCard {
+  const { mistake, ...rest } = card;
+  let open = grade === "GOT" ? mistake : { day: today, right: [] };
+  if (grade === "GOT" && mistake && today > mistake.day && !mistake.right.includes(today)) {
+    open = { ...mistake, right: [...mistake.right, today] };
+    if (open.right.length >= 2) return rest;
+  }
+  if (!open) return card;
+  const tomorrow = plusDays(today, 1);
+  return { ...card, mistake: open, due: card.due > tomorrow ? tomorrow : card.due };
+}
+
+function schedule(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
+  // A correct answer before the due date is not evidence of durable recall. A wrong
+  // answer still counts, even during a same-day retry.
+  if (grade === "GOT" && card.due > today) return card.last === "MISSED" ? card : { ...card, last: grade };
+
+  const result = scheduleAdaptiveReview(card.learning, grade, today, card.interval_days);
+  const capped = Math.min(
+    result.intervalDays,
+    card.mark === "RED" ? 1 : card.mark === "YELLOW" ? 3 : 60
+  );
+  const next = {
+    ...card,
+    learning: result.state,
+    last: grade,
+    interval_days: capped,
+    due: plusDays(today, Math.max(1, capped)),
+  };
+  return beforeTest(next, today, testDay);
+}xport type CardGrade = "GOT" | "PARTLY" | "MISSED";
+
+export type TopicMark = "RED" | "YELLOW" | "GREEN";
+
+import { scheduleAdaptiveReview, type AdaptiveReviewState } from "@/lib/adaptiveReview";
+
+export interface CardContent {
+  question: string;
+  /** The key points a correct answer needs. */
+  answer: string;
+  /** The line of your notes that proves the answer. Cards made before this have none. */
+  source?: string;
+}
+
+export interface StudyCard extends CardContent {
+  id: string;
+  course_id: string;
+  /** The Vault file it was made from. */
+  source_id?: string;
+  /** How well you know its topic. Weak topics come back sooner. */
+  mark?: TopicMark | null;
+  /** Remaking never removes it: you edited it, or it's on the mistake list with no new match. */
+  keep?: boolean;
+  /** A worksheet question held back from practice until a mock shows it to you. */
+  unseen?: boolean;
+  /** How many times you've missed it since you last asked about it. */
+  misses?: number;
+  /** Set when you miss it. Cleared after you get it right on two later days. */
+  mistake?: { day: string; right: string[] };
+  interval_days: number;
+  /** YYYY-MM-DD */
+  due: string;
+  last: CardGrade | null;
+  /** Evidence-based review history used by the adaptive scheduler. Older cards are upgraded on review. */
+  learning?: AdaptiveReviewState;
 }
 
 const MAX_GAP = 14;
