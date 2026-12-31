@@ -432,10 +432,10 @@ export function parseTutorResponse(
   const metadataText = maskFencedCodeBlocks(rawText);
   const yellowCardMatches = [...metadataText.matchAll(/(?:^|\r?\n)[ \t]*\[YELLOW CARD(?:[ \t]*[—–-][ \t]*([^\]\r\n]+))?\][ \t]*(?=\r?\n|$)/gi)];
   const yellowCardMatch = yellowCardMatches[0] ?? null;
-  const tags = [...metadataText.matchAll(/\[GRADE:\s*(correct|slip|wrong|none)\s*\]/gi)];
+  const tags = [...metadataText.matchAll(/\[GRADE:[ \t]*(correct|slip|wrong|none)[ \t]*\]/gi)];
   // Only one grade marker, on the final non-empty line, is authoritative. A marker
   // quoted or echoed from study material must never advance or reset mastery progress.
-  const terminalGrade = /(?:^|\r?\n)\s*\[GRADE:\s*(correct|slip|wrong|none)\s*\]\s*$/.exec(metadataText);
+  const terminalGrade = /(?:^|\r?\n)[ \t]*\[GRADE:[ \t]*(correct|slip|wrong|none)[ \t]*\][ \t]*$/.exec(metadataText);
   let grade = (tags.length === 1 && terminalGrade ? terminalGrade[1].toLowerCase() : "none") as AnswerGrade;
   if (grade === "correct" && yellowCardMatch) grade = "slip";
   const { level, streak } = applyGrade(startLevel, Math.max(0, fallbackStreak), grade);
