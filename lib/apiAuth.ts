@@ -6,6 +6,9 @@ import { createPublicKey, verify } from "node:crypto";
 import { ApiError } from "@/lib/apiValidation";
 
 const KEYS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+const FIRESTORE_RULES_NOT_READY =
+  "Cadence can't read the required access record. The current Firestore rules may not be published; ask the owner to deploy the project's current firestore.rules, then try again.";
+
 const SKEW_SECONDS = 60;
 
 export interface ApiUser {
@@ -113,7 +116,11 @@ export async function requireUser(request: Request): Promise<ApiUser> {
   }
   if (!invite?.ok) {
     console.error("Invitation check failed. Are the current firestore.rules published?", invite?.status ?? "no answer");
-    throw new ApiError(503, "Couldn't check your invitation just now. Try again shortly.", invite?.status === 403 ? "NOT_CONFIGURED" : "AUTH_UNAVAILABLE");
+    throw new ApiError(
+      503,
+      invite?.status === 403 ? FIRESTORE_RULES_NOT_READY : "Couldn't check your invitation just now. Try again shortly.",
+      invite?.status === 403 ? "NOT_CONFIGURED" : "AUTH_UNAVAILABLE"
+    );
   }
 
   // A deleted Firebase Auth account can leave an already-issued ID token valid for a
@@ -127,7 +134,11 @@ export async function requireUser(request: Request): Promise<ApiUser> {
   }
   if (revocation?.status !== 404) {
     console.error("Account revocation check failed. Are the current firestore.rules published?", revocation?.status ?? "no answer");
-    throw new ApiError(503, "Couldn't verify account access just now. Try again shortly.", "AUTH_UNAVAILABLE");
+    throw new ApiError(
+      503,
+      revocation?.status === 403 ? FIRESTORE_RULES_NOT_READY : "Couldn't verify account access just now. Try again shortly.",
+      revocation?.status === 403 ? "NOT_CONFIGURED" : "AUTH_UNAVAILABLE"
+    );
   }
 
   return { uid: claims.sub, token, projectId, email };
