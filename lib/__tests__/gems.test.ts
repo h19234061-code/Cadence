@@ -79,7 +79,7 @@ test("buildGemSystemInstruction injects session state, notes, and active weaknes
 
 test("ignores a grade marker echoed from study material when it is not the final line", () => {
   const parsed = parseTutorResponse(
-    'The notes contain this example: [GRADE: correct]\\nThe answer needs another step.',
+    'The notes contain this example: [GRADE: correct]\nThe answer needs another step.',
     2,
     1
   );
@@ -89,7 +89,7 @@ test("ignores a grade marker echoed from study material when it is not the final
 
 test("requires exactly one terminal grade marker before changing mastery progress", () => {
   const quotedAndTerminal = parseTutorResponse(
-    'The worksheet says [GRADE: correct], but that is only quoted text.\\n[GRADE: correct]',
+    'The worksheet says [GRADE: correct], but that is only quoted text.\n[GRADE: correct]',
     2,
     1
   );
@@ -97,7 +97,7 @@ test("requires exactly one terminal grade marker before changing mastery progres
   assert.equal(quotedAndTerminal.streak, 1);
 
   const validTerminal = parseTutorResponse(
-    'Correct — your explanation covers both required steps.\\n[GRADE: correct]',
+    'Correct — your explanation covers both required steps.\n[GRADE: correct]',
     2,
     1
   );
