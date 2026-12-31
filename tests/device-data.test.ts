@@ -168,8 +168,39 @@ describe("account deletion", () => {
     const d = deps();
     const outcome = await lib.runJob(d, true);
     expect(outcome).toMatchObject({ type: "done", notice: expect.stringContaining("Everything was deleted") });
+    expect(store.wait).toHaveBeenCalledWith(db);
+    expect(store.wait).toHaveBeenCalledBefore(d.deleteServerData);
     expect(d.deleteServerData).toHaveBeenCalledWith("alice");
     expect(store.clear).toHaveBeenCalledOnce();
+  });
+
+  it("does not delete cloud data when pending writes are unconfirmed and the student cancels", async () => {
+    vi.useFakeTimers();
+    store.wait.mockImplementation(never);
+    lib.requestJob("delete", alice);
+    const d = deps();
+    const result = lib.runJob(d, true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await result).toEqual({ type: "cancelled" });
+    expect(d.confirmLoss).toHaveBeenCalledOnce();
+    expect(d.deleteServerData).not.toHaveBeenCalled();
+    expect(d.deleteAuthUser).not.toHaveBeenCalled();
+    expect(d.signOut).not.toHaveBeenCalled();
+    expect(store.terminate).not.toHaveBeenCalled();
+    expect(localStorage.getItem("cadence_mock_alice_t")).toBe("answers");
+  });
+
+  it("continues account deletion only after explicit confirmation of pending-write loss", async () => {
+    vi.useFakeTimers();
+    store.wait.mockImplementation(never);
+    lib.requestJob("delete", alice);
+    const d = deps({ confirmLoss: vi.fn(async () => true) });
+    const result = lib.runJob(d, true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect((await result).type).toBe("done");
+    expect(d.confirmLoss).toHaveBeenCalledOnce();
+    expect(d.deleteServerData).toHaveBeenCalledWith("alice");
+    expect(d.deleteAuthUser).toHaveBeenCalledOnce();
   });
 
   it("still signs out and wipes when the sign-in record can't be removed", async () => {

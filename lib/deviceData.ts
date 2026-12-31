@@ -274,6 +274,17 @@ async function perform(job: Job, deps: JobDeps, mine: boolean): Promise<Outcome>
     };
   }
 
+  // Check for queued Firestore writes before either signing out or deleting cloud data.
+  // runJob has already waited for every other tab to close its database, so no other
+  // Cadence tab should be able to enqueue another write during this check.
+  if (session && deps.db && !(await allSaved(deps.db))) {
+    if (!(await deps.confirmLoss())) {
+      store(null);
+      requestedHere = false;
+      return { type: "cancelled" };
+    }
+  }
+
   let current = job;
   if (job.kind === "delete") {
     let note = "Account deletion was interrupted and may be incomplete. Sign in and delete the account again.";
@@ -296,12 +307,6 @@ async function perform(job: Job, deps: JobDeps, mine: boolean): Promise<Outcome>
     }
     current = { ...job, kind: "signout", note };
     store(current);
-  } else if (session && deps.db && !(await allSaved(deps.db))) {
-    if (!(await deps.confirmLoss())) {
-      store(null);
-      requestedHere = false;
-      return { type: "cancelled" };
-    }
   }
 
   try {
