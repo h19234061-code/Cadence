@@ -594,12 +594,16 @@ export async function syncGoogleCalendarAndClassroom(
     });
   };
 
-  if (!activeCourses.ok) failed.add("Classroom");
-  // Not awaited: a slow save here shouldn't hold up the sync.
-  void saveClassroomClasses(
-    uid,
-    activeCourses.items.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
-  ).catch(() => {});
+  if (!activeCourses.ok) {
+    failed.add("Classroom");
+  } else {
+    // Never replace the remembered class list with a partial result from a failed or capped page.
+    // Not awaited: a slow save here shouldn't hold up the sync.
+    void saveClassroomClasses(
+      uid,
+      activeCourses.items.flatMap((c) => (c.id ? [{ id: c.id, name: (c.name ?? "").trim() }] : []))
+    ).catch(() => {});
+  }
   const wanted = activeCourses.items.flatMap((gc) => {
     const gcId = gc.id;
     const gcName = (gc.name ?? "").trim();
