@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AuthStatusBanner } from "@/components/AuthStatusBanner";
+import { MoodleConnect } from "@/components/MoodleConnect";
 import { GeminiKeySetup } from "@/components/tutor/GeminiKeySetup";
 import { reauthenticateForDeletion } from "@/lib/firebase";
 import { requestJob, signInMark } from "@/lib/deviceData";
@@ -420,7 +421,9 @@ export default function SettingsPage() {
       ) : null}
 
       {user ? (
-        <section className={sectionClass}>
+        {user ? <MoodleConnect uid={user.uid} /> : null}
+
+      <section className={sectionClass}>
           <h2 className="text-sm font-semibold text-white">What Sync skips</h2>
           <p className="mt-1 text-xs text-zinc-400">
             Sync skips any calendar or event whose name has one of these as a whole word. Put one word
