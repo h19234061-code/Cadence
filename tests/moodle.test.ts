@@ -72,7 +72,7 @@ describe("moodleRequest", () => {
 describe("Moodle course and assignment readers", () => {
   it("normalises enrolled courses and ignores malformed rows", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify([{ id: 4, fullname: "Biology", shortname: "BIO" }, { id: "bad", fullname: "Skip" }]))
+      new Response(JSON.stringify([{ id: 4, fullname: "Biology", shortname: "BIO" }, { id: "bad", fullname: "Skip" }, { id: 0, fullname: "Zero" }, { id: 5, fullname: " " }]))
     );
     await expect(fetchMoodleCourses("https://school.example.edu", "token", fetcher)).resolves.toEqual([
       { id: 4, fullname: "Biology", shortname: "BIO" },
@@ -81,7 +81,7 @@ describe("Moodle course and assignment readers", () => {
 
   it("reads assignments from requested courses and skips invalid course IDs", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ courses: [{ id: 4, assignments: [{ id: 8, name: "Essay", duedate: 1900000000 }, { id: "bad" }] }] }))
+      new Response(JSON.stringify({ courses: [{ id: 4, assignments: [{ id: 8, name: "Essay", duedate: 1900000000 }, { id: "bad" }, { id: 0, name: "Bad ID" }, { id: 9, name: " " }] }, { id: 0, assignments: [{ id: 10, name: "Invalid course" }] }] }))
     );
     await expect(fetchMoodleAssignments("https://school.example.edu", "token", [4, 4, -1], fetcher))
       .resolves.toEqual([{ id: 8, course: 4, name: "Essay", duedate: 1900000000 }]);
