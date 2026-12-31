@@ -100,6 +100,8 @@ export async function moodleRequest<T>(
       headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
       body: body.toString(),
       cache: "no-store",
+      // Never forward a credential-bearing POST to a redirect target.
+      redirect: "error",
       signal: AbortSignal.timeout(12_000),
     });
   } catch {
