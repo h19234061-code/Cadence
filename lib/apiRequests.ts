@@ -166,14 +166,24 @@ export function parseChat(body: Fields) {
         : [];
     });
 
+  const currentLevel = Math.min(6, Math.max(1, number(body.currentLevel, "currentLevel") ?? 1));
+  const requestedMode = oneOf(body.activeMode, "activeMode", MODES) ?? "MASTERY_LADDER";
+  // Defense in depth for requests that alter only the mode: the client supplies
+  // currentLevel, so this is not trusted authorization. A server-owned mastery
+  // record is required before treating post-Level-5 modes as securely locked.
+  const activeMode: TutorMode =
+    currentLevel < 5 && !["MASTERY_LADDER", "COLD_REVIEW", "WEAKNESS_RECOVERY"].includes(requestedMode)
+      ? "MASTERY_LADDER"
+      : requestedMode;
+
   return {
     userMessage,
     attachments,
     messages,
     weaknessLogs,
     gemName: oneOf(body.gemName, "gemName", GEMS) ?? "Concept Explorer",
-    activeMode: oneOf(body.activeMode, "activeMode", MODES) ?? "MASTERY_LADDER",
-    currentLevel: Math.min(6, Math.max(1, number(body.currentLevel, "currentLevel") ?? 1)),
+    activeMode,
+    currentLevel,
     currentStreak: Math.max(0, number(body.currentStreak, "currentStreak") ?? 0),
     stageName: text(body.stageName, "stageName", LONG)?.slice(0, CHAT_LIMITS.stageName),
     notesText: text(body.notesText, "notesText", LONG * 2)?.slice(0, CHAT_LIMITS.notesText),
