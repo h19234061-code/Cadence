@@ -8,7 +8,7 @@ Cadence now includes a read-only Moodle Web Services client foundation.
 - Calls Moodle REST functions with HTTPS and sends the web service token in a POST body, never in the URL.
 - Reads enrolled courses with `core_course_get_enrolled_courses_by_timeline_classification`.
 - Reads assignment metadata with `mod_assign_get_assignments`.
-- Does not save, cache, or log the token. Callers must hold it only for the active session.
+- Refuses HTTP redirects for credential-bearing POST requests, preventing token forwarding to another host.\n- The Settings connection form holds the token in component memory only, sends it directly to Moodle over HTTPS, and clears it when the attempt finishes. It is never written to Firestore, localStorage, sessionStorage, a URL, or logs.
 
 ## Moodle administrator setup
 
