@@ -1,7 +1,7 @@
 name: Development phase task
 description: Define a scoped, verifiable Cadence development task
 title: "[Phase ] "
-labels: ["development"]
+labels: ["enhancement"]
 body:
   - type: input
     id: phase
