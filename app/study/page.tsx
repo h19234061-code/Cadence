@@ -10,7 +10,7 @@ import { fetchMaterials, loadMaterialFile, type MaterialRecord } from "@/lib/mat
 import { addCards, deleteCard, fetchCards, saveCard } from "@/lib/cardStore";
 import { readKind } from "@/lib/studyStyle";
 import { hasSource } from "@/lib/makeCards";
-import { cleanCards, dueCards, reviewCard, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
+import { cleanCards, dueCards, reviewCard, reviewReason, studyOrder, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
 import { upcomingTests } from "@/lib/testPlan";
 import TestPlan from "@/app/study/TestPlan";
 import { aiFetch } from "@/lib/apiClient";
@@ -45,6 +45,7 @@ export default function StudyPage() {
   const [typed, setTyped] = useState("");
   const [shown, setShown] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [suggestedGrade, setSuggestedGrade] = useState<CardGrade | null>(null);
   const [busy, setBusy] = useState(false);
   const [studying, setStudying] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -163,6 +164,7 @@ export default function StudyPage() {
     setTyped("");
     setShown(false);
     setFeedback("");
+    setSuggestedGrade(null);
   };
 
   const grade = (value: CardGrade) => {
@@ -170,8 +172,8 @@ export default function StudyPage() {
     const next = reviewCard(card, value, today, test?.course_id === card.course_id ? test.due_date : undefined);
     setMessage("");
     setCards((list) => list.map((c) => (c.id === next.id ? next : c)));
-    // A missed card comes round again before the session ends.
-    setQueue(([, ...rest]) => (value === "MISSED" ? [...rest, next] : rest));
+    // A card you missed, or only partly got, comes round again before the session ends.
+    setQueue(([, ...rest]) => (value !== "GOT" ? [...rest, next] : rest));
     clearAnswer();
     saveCard(user.uid, next).catch(() => setMessage("A mark couldn't be saved. Check your connection."));
   };
@@ -235,6 +237,7 @@ export default function StudyPage() {
       {card ? (
         <div className={`${BOX} space-y-3`}>
           <p className="text-xs text-zinc-400">{queue.length} left</p>
+          <p className="text-xs text-zinc-500">{reviewReason(card, today)}</p>
           <p className="text-base text-white">{card.question}</p>
           <textarea className={INPUT} rows={4} placeholder="Answer from memory" value={typed} onChange={(e) => setTyped(e.target.value)} />
           {!shown ? (
@@ -254,6 +257,7 @@ export default function StudyPage() {
                     void run(async () => {
                       const data = await askAi({ action: "check", question: card.question, answer: card.answer, typed });
                       const label = GRADES.find(([v]) => v === data.grade)?.[1];
+                      setSuggestedGrade(data.grade ?? null);
                       setFeedback([label, data.feedback].filter(Boolean).join(": "));
                     })
                   }
@@ -279,6 +283,14 @@ export default function StudyPage() {
             <button className={BUTTON} onClick={() => { setQueue([]); clearAnswer(); }}>Stop</button>
           </div>
           {feedback && <p className="whitespace-pre-wrap text-sm text-zinc-300">{feedback}</p>}
+          {suggestedGrade && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
+              <p className="text-xs text-zinc-300">AI grade suggestion: {GRADES.find(([value]) => value === suggestedGrade)?.[1]}</p>
+              <button className={BUTTON} disabled={busy} onClick={() => grade(suggestedGrade)}>
+                Use this grade for my review schedule
+              </button>
+            </div>
+          )}
         </div>
       ) : courseId && cardsFor === courseId ? (
         <>
@@ -306,7 +318,7 @@ export default function StudyPage() {
             {due.length ? `Quick review (${due.length} due cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
           </button>
           {cards.some((c) => c.mistake) && (
-            <button className={`${BUTTON} w-full`} disabled={busy} onClick={() => { clearAnswer(); setQueue(cards.filter((c) => c.mistake)); }}>
+            <button className={`${BUTTON} w-full`} disabled={busy} onClick={() => { clearAnswer(); setQueue(cards.filter((c) => c.mistake).sort(studyOrder)); }}>
               Mistake list ({cards.filter((c) => c.mistake).length}): right on 2 separate days clears one
             </button>
           )}

@@ -65,6 +65,17 @@ describe("cards in a session", () => {
     expect(screen.getByText("Name KBr")).toBeTruthy();
   });
 
+  it.each(["Partly", "Missed"])("bring a card marked %s back after the others", (label) => {
+    open("practice", [card, { ...card, id: "d", question: "Name KBr" }]);
+    for (const [question, button] of [["Name NaCl", label], ["Name KBr", "Got it"]]) {
+      expect(screen.getByText(question)).toBeTruthy();
+      type();
+      fireEvent.click(screen.getByRole("button", { name: "Show key points" }));
+      fireEvent.click(screen.getByRole("button", { name: button }));
+    }
+    expect(screen.getByText("Name NaCl")).toBeTruthy();
+  });
+
   it("show their source, and delete only on the second tap", () => {
     open("practice", [card]);
     expect(screen.getByText("From: Naming solved worksheet")).toBeTruthy();

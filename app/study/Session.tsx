@@ -149,7 +149,7 @@ export default function Session({ storageKey, uid, today, testDay, session, topi
     setEdit(null);
     setShown(false);
     setWritten("");
-    setQueue(value === "MISSED" ? [...list.slice(1), reviewed] : list.slice(1));
+    setQueue(value !== "GOT" ? [...list.slice(1), reviewed] : list.slice(1));
     saveCard(uid, reviewed).catch(() => setMessage("A mark couldn't be saved. Check your connection."));
   };
 

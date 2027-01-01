@@ -596,3 +596,15 @@ Build and test in **5 sequential milestones**. Complete and verify each step bef
 * **Goal:** Build the complete `/tutor/[taskId]` workspace with live badge header, file/note upload panel, "Reset / New Test" wipe button, auto-saving Weakness Log sidebar, and end-to-end verification.
 * **Cursor Prompt:**
   > "Build the Interactive Gem Tutor Workspace at `/tutor/[taskId]` featuring: (1) a top header with the live `[Level X | Streak: Y/Z]` badge, active mode switcher (including Post-Level 5 modes once Level 5 is reached and Morning Cold Review mode), and a 'Reset / New Test' button (`POST /api/tutor/[taskId]/reset`) that resets/starts a fresh session; (2) a file & study-note upload panel that stores files/notes and passes context into tutor turns; (3) the main tutoring chat stream with clear Yellow Card callouts; and (4) a right-hand auto-saving Weakness Log sidebar synced with `weakness_logs` and a 'Weakness Recovery' trigger. Audit error handling, loading states, and TypeScript types across the whole app."
+
+---
+
+## Study card review scheduling
+
+`lib/adaptiveReview.ts` keeps each card's memory state with FSRS-6 (`ts-fsrs`, default weights, 90% target retention, gaps up to 60 days). `lib/cards.ts` decides the due date.
+
+* "Got it" passes. "Partly" and "Missed" both fail: the card comes back the same session and again the next day.
+* A card's memory updates once a day, except that a failure overrides an earlier success. A correct answer before the due date changes nothing.
+* A red topic caps the gap at 1 day, yellow at 3, and a coming test moves the review before it.
+* Older cards are estimated from their saved gap at their next review. Nothing is rewritten before then.
+* The queue order is topic colour, last answer, then longest overdue (`studyOrder`). `reviewReason` describes exactly that.
