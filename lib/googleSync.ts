@@ -109,14 +109,19 @@ type PlanContext = Pick<GoogleSyncInput, "uid" | "today" | "weaknessLogs" | "pro
 
 function findExisting(
   deadlines: DeadlineRecord[],
-  item: { eventId?: string; title: string; dueDate: string; isPost?: boolean }
+  courses: CourseRecord[],
+  item: { eventId?: string; title: string; dueDate: string; courseName: string; isPost?: boolean }
 ): DeadlineRecord | undefined {
   const lower = item.title.toLowerCase();
+  const courseId = courses.find((course) => course.name.trim().toLowerCase() === item.courseName.trim().toLowerCase())?.id;
   return deadlines.find(
     (d) =>
       (item.eventId && d.google_event_id === item.eventId) ||
-      // Two classes can each post a "Study Guide", so Classroom posts are told apart by ID.
-      (!(item.isPost && /^gc[wma]_/.test(d.google_event_id ?? "")) &&
+      // Title/date is only a fallback within the same known class. Never merge coursework
+      // from two different Classroom classes just because the teacher reused a title.
+      (Boolean(courseId) &&
+        d.course_id === courseId &&
+        !(item.isPost && /^gc[wma]_/.test(d.google_event_id ?? "")) &&
         d.title.toLowerCase() === lower &&
         ((d.due_date || "") === item.dueDate || d.google_due_date === item.dueDate))
   );
@@ -128,7 +133,7 @@ function ensureCourse(
   courseName: string,
   recommendedGem: CourseRecord["recommended_gem"]
 ): { course: CourseRecord; isNewCourse: boolean } {
-  const cleanName = courseName.split(" - ")[0].trim() || "Google Classroom";
+  const cleanName = courseName.trim() || "Google Classroom";
   const found = state.courses.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
   if (found) return { course: found, isNewCourse: false };
   const stamp = new Date().toISOString();
@@ -249,7 +254,7 @@ export async function importCalendarPicks(
   const { courses, deadlines, tasks } = await fetchDashboardSnapshot(context.uid);
   const state: PlanState = { courses, deadlines, tasks };
   for (const pick of picks) {
-    if (findExisting(state.deadlines, pick)) continue;
+    if (findExisting(state.deadlines, state.courses, { ...pick, courseName: pick.calendarName })) continue;
     await addDeadline(context, state, { ...pick, courseName: pick.calendarName });
   }
   return state;
@@ -652,7 +657,7 @@ export async function syncGoogleCalendarAndClassroom(
   const wanted = activeCourses.items.flatMap((gc) => {
     const gcId = gc.id;
     const gcName = (gc.name ?? "").trim();
-    return !gcId || ignoredClassIds.has(gcId) || skipContainer(gcName) ? [] : [{ gcId, gcName }];
+    return !gcId || ignoredClassIds.has(gcId) ? [] : [{ gcId, gcName }];
   });
   // Download a few classes at once, then handle them in order.
   const loaded = await mapLimit(wanted, async ({ gcId, gcName }) => {
@@ -744,7 +749,7 @@ export async function syncGoogleCalendarAndClassroom(
 
   const unsure: Candidate[] = [];
   for (const item of calendarItems) {
-    if (item.skipped || item.dueDate > importUntil || findExisting(state.deadlines, item)) continue;
+    if (item.skipped || item.dueDate > importUntil || findExisting(state.deadlines, state.courses, item)) continue;
     // Repeating events are usually timetable slots ("Chem Lab"), so the person decides.
     if (item.seriesId !== item.eventId || !looksAcademic(item.title)) {
       unsure.push(item);
