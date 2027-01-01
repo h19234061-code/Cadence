@@ -84,7 +84,7 @@ beforeEach(() => {
   mocks.offClasses = [];
   mocks.vault.mockReset().mockResolvedValue({ ok: true, value: { addedCount: 0 } });
   mocks.create.mockReset().mockImplementation(async (p) => ({
-    deadline: { id: p.googleEventId, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
+    deadline: { id: p.googleEventId, course_id: p.course.id, title: p.deadlineTitle, due_date: p.dueDate, google_event_id: p.googleEventId },
     tasks: p.existingTasks,
   }));
   mocks.saveClasses.mockReset().mockResolvedValue(undefined);
@@ -232,6 +232,25 @@ describe("class materials", () => {
     expect(mocks.create.mock.calls[0][0]).toMatchObject({
       deadlineType: "ASSIGNMENT", isTbd: true, googleEventId: "gcm_1",
     });
+  });
+
+  it("does not deduplicate same-title, same-date coursework across different classes", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes("/courses?")) return new Response(JSON.stringify({
+        courses: [{ id: "g1", name: "History" }, { id: "g2", name: "Science" }],
+      }));
+      if (url.includes("studentSubmissions")) return new Response(JSON.stringify({ studentSubmissions: [] }));
+      if (url.includes("courseWorkMaterials")) return new Response(JSON.stringify({ courseWorkMaterial: [] }));
+      if (url.includes("/courses/g1/courseWork?")) return new Response(JSON.stringify({ courseWork: [work("shared-1", "Research essay")] }));
+      if (url.includes("/courses/g2/courseWork?")) return new Response(JSON.stringify({ courseWork: [work("shared-2", "Research essay")] }));
+      return new Response(JSON.stringify({}));
+    });
+
+    const result = await run();
+    expect(result.deadlines).toHaveLength(2);
+    expect(result.deadlines.map((d) => d.google_event_id)).toEqual(["gcw_shared-1", "gcw_shared-2"]);
+    expect(new Set(result.deadlines.map((d) => d.course_id)).size).toBe(2);
   });
 
   it("keeps same-named materials apart and skips old or already imported ones", async () => {
