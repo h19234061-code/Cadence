@@ -225,6 +225,23 @@ describe("class materials", () => {
     id, title, creationTime: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
   });
 
+  it("keeps ordinary words in Classroom class names and preserves section names", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("calendarList")) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes("/courses?")) return new Response(JSON.stringify({
+        courses: [{ id: "g-break", name: "Break-even Studies - Section 9A" }],
+      }));
+      if (url.includes("studentSubmissions")) return new Response(JSON.stringify({ studentSubmissions: [] }));
+      if (url.includes("courseWorkMaterials")) return new Response(JSON.stringify({ courseWorkMaterial: [] }));
+      if (url.includes("/courseWork?")) return new Response(JSON.stringify({ courseWork: [work("lesson-1", "Economics assignment")] }));
+      return new Response(JSON.stringify({}));
+    });
+
+    const result = await run();
+    expect(result.courses.map((c) => c.name)).toContain("Break-even Studies - Section 9A");
+    expect(result.deadlines).toHaveLength(1);
+  });
+
   it("imports a study guide as an undated assignment, even with no coursework", async () => {
     google([], [], [material("1", "Math Midterm Study Guide")]);
     const result = await run();
