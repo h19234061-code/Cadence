@@ -344,7 +344,7 @@ function readMemory(key: string): Memory {
 }
 
 const courseFor = (courses: CourseRecord[], courseName: string) =>
-  courses.find((c) => c.name.toLowerCase() === courseName.split(" - ")[0].trim().toLowerCase());
+  courses.find((c) => c.name.trim().toLowerCase() === courseName.trim().toLowerCase());
 
 /**
  * Writes down, per class, everything Classroom shows that isn't saved. It starts from the
