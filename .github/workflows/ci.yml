@@ -1,24 +1,42 @@
 name: CI
+
 on:
   push:
-    branches: [main, phase-2-security]
+    branches:
+      - "**"
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: cadence-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
+    name: Full repository checks
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java for Firestore emulator
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: actions/setup-node@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm run check
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run audit, tests, lint, typecheck, build, and Firestore rules tests
+        run: npm run check

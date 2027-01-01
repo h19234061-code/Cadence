@@ -1,0 +1,59 @@
+name: Development phase task
+description: Define a scoped, verifiable Cadence development task
+title: "[Phase ] "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: phase
+    attributes:
+      label: Phase and milestone
+      placeholder: "Phase 9.2 — Classroom material collection"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Describe the student-visible outcome.
+    validations:
+      required: true
+  - type: textarea
+    id: current_state
+    attributes:
+      label: Existing implementation
+      description: Link relevant files, issues, and PRs. Inspect before proposing duplicate systems.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Use observable outcomes that can be tested.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test plan
+      description: Include regression, integration, security, and manual tests as relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and constraints
+      description: Include privacy, data integrity, compatibility, cost, and external approvals.
+    validations:
+      required: false
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety constraints
+      options:
+        - label: No deployment, public publication, spending, or production Firebase rule changes are included.
+          required: true
+        - label: No credentials, tokens, or private student data will be committed.
+          required: true
