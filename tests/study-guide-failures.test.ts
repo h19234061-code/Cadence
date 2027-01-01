@@ -69,7 +69,28 @@ describe("study guide matching", () => {
   it("keeps going when one class's guide can't be opened", async () => {
     const message = await run();
     expect(message).toContain("blocked");
-    expect(savedNames()).toEqual(["Auto: Study guide - Study guide"]);
+    expect(savedNames()).toHaveLength(1);
+    expect(savedNames()[0]).toMatch(/^Auto: Study guide - Study guide \[/);
+  });
+
+  it("keeps two same-title study guides from different Classroom posts separate", async () => {
+    const deadlines = [
+      { id: "guide-a", course_id: "p", title: "Study guide", type: "ASSIGNMENT" as const, due_date: "", google_event_id: "gcm_a", recommended_gem: "Concept Explorer" as const, created_at: "", updated_at: "" },
+      { id: "guide-b", course_id: "p", title: "Study guide", type: "ASSIGNMENT" as const, due_date: "", google_event_id: "gcm_b", recommended_gem: "Concept Explorer" as const, created_at: "", updated_at: "" },
+    ];
+    await matchStudyGuides({
+      uid: "u", token: "t", today: "2027-01-01", courses: [course("p", "Physics")], deadlines,
+      classFiles: [{
+        courseName: "Physics",
+        posts: [
+          classPost("gcm_a", "s:a", "Study guide", "waves and interference", []),
+          classPost("gcm_b", "s:b", "Study guide", "atoms and molecules", []),
+        ],
+      }],
+    });
+    expect(savedNames()).toHaveLength(2);
+    expect(new Set(savedNames()).size).toBe(2);
+    expect(mocks.note.mock.calls.map(([p]) => p.text)).toEqual(["waves and interference", "atoms and molecules"]);
   });
 
   it("links a guide to the only upcoming test and saves it there", async () => {
@@ -125,7 +146,7 @@ describe("study guide matching", () => {
     await run();
     mocks.note.mockClear();
     await run();
-    expect(savedNames()).not.toContain("Auto: Study guide - Study guide");
+    expect(savedNames().some((name) => name.startsWith("Auto: Study guide - Study guide ["))).toBe(false);
   });
 
   it("lists files it couldn't save, with the reason", async () => {
