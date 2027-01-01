@@ -255,12 +255,15 @@ async function saveGuide(
   uid: string,
   courseId: string,
   title: string,
+  sourceId: string,
   content: Content,
   deadlineIds: string[],
   materials: MaterialRecord[]
 ): Promise<void> {
   const text = content.text.trim();
-  const name = `${GUIDE_PREFIX}${title}`.slice(0, 110);
+  // Different Classroom posts can share a title. Keep their saved material identities distinct.
+  const sourceSuffix = sourceId.replace(/[^a-zA-Z0-9]/g, "").slice(-10) || "source";
+  const name = `${GUIDE_PREFIX}${title} [${sourceSuffix}]`.slice(0, 110);
   const parts: Array<{ name: string; text: string }> = [];
   for (let at = 0; at < text.length && parts.length < 4; at += MATERIAL_MAX_NOTE_CHARS) {
     parts.push({
@@ -547,7 +550,7 @@ async function checkClassFiles(params: {
           if (unsaved.length > 0) {
             loaded = await source.read();
             if (loaded.text.trim() || loaded.inline) {
-              await saveGuide(uid, course.id, source.title, loaded, unsaved, materials);
+              await saveGuide(uid, course.id, source.title, source.id, loaded, unsaved, materials);
               memory.saved = { ...memory.saved, ...Object.fromEntries(unsaved.map((d) => [`${id}|${d}`, true])) };
               remember();
             }
