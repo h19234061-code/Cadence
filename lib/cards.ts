@@ -1,4 +1,4 @@
-import { scheduleAdaptiveReview, type AdaptiveReviewState } from "@/lib/adaptiveReview";
+import { memoryOf, recalled, scheduleAdaptiveReview, MAX_INTERVAL_DAYS, type AdaptiveReviewState } from "@/lib/adaptiveReview";
 
 export type CardGrade = "GOT" | "PARTLY" | "MISSED";
 
@@ -35,8 +35,6 @@ export interface StudyCard extends CardContent {
   learning?: AdaptiveReviewState;
 }
 
-const MAX_GAP = 14;
-
 export function plusDays(day: string, days: number): string {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -64,19 +62,20 @@ function trackMistake(card: StudyCard, grade: CardGrade, today: string): StudyCa
 }
 
 function schedule(card: StudyCard, grade: CardGrade, today: string, testDay?: string): StudyCard {
-  // A correct answer before the due date is not evidence of durable recall.
-  if (grade === "GOT" && card.due > today) return card.last === "MISSED" ? card : { ...card, last: grade };
+  // A correct answer before the due date is not evidence of durable recall. After a failure it
+  // doesn't even change the last answer, so a retry can't paint over it.
+  if (recalled(grade) && card.due > today) return card;
+  const { state, intervalDays } = scheduleAdaptiveReview(memoryOf(card), grade, today);
+  const cap = card.mark === "RED" ? 1 : card.mark === "YELLOW" ? 3 : MAX_INTERVAL_DAYS;
+  const gap = Math.max(1, Math.min(intervalDays, cap));
+  // A retry that succeeds doesn't replace today's failure.
+  const last = recalled(grade) && state.lastReviewed === today && !recalled(state.lastGrade) ? state.lastGrade : grade;
+  const next = beforeTest({ ...card, learning: state, last, due: plusDays(today, gap) }, today, testDay);
+  return { ...next, interval_days: daysBetween(today, next.due) };
+}
 
-  const result = scheduleAdaptiveReview(card.learning, grade, today, card.interval_days);
-  const capped = Math.min(result.intervalDays, card.mark === "RED" ? 1 : card.mark === "YELLOW" ? 3 : 60);
-  const next = {
-    ...card,
-    learning: result.state,
-    last: grade,
-    interval_days: capped,
-    due: plusDays(today, Math.max(1, capped)),
-  };
-  return beforeTest(next, today, testDay);
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 /** A review after the test is no use, so it moves to the day before (never earlier than tomorrow). */
@@ -122,26 +121,35 @@ export function applyMark(card: StudyCard, mark: TopicMark | null, today: string
   return { ...card, mark, due: card.due < latest ? card.due : latest };
 }
 
-/** Cards to study now: weak ones first, then the longest overdue. */
+const LAST_RANK: Record<CardGrade, number> = { MISSED: 0, PARTLY: 1, GOT: 3 };
+const lastRank = (c: StudyCard) => (c.last ? LAST_RANK[c.last] : 2);
+const topicRank = (c: StudyCard) => (c.mark === "RED" ? 0 : c.mark === "YELLOW" ? 1 : 2);
+
+/** The one queue order: topic colour, then your last answer, then the longest overdue. */
+export function studyOrder(a: StudyCard, b: StudyCard): number {
+  return topicRank(a) - topicRank(b) || lastRank(a) - lastRank(b) || a.due.localeCompare(b.due);
+}
+
+/** Cards to study now, in study order. */
 export function dueCards(cards: StudyCard[], today: string, limit = 25): StudyCard[] {
-  const rank = { MISSED: 0, PARTLY: 1, GOT: 3 };
-  const of = (c: StudyCard) => (c.last ? rank[c.last] : 2);
-  const topic = (c: StudyCard) => (c.mark === "RED" ? 0 : c.mark === "YELLOW" ? 1 : 2);
   return cards
     .filter((c) => c.due <= today)
-    .sort((a, b) => topic(a) - topic(b) || of(a) - of(b) || a.due.localeCompare(b.due))
+    .sort(studyOrder)
     .slice(0, limit);
 }
 
-/** Explains why a due card was selected, so prioritisation is transparent. */
+/** Says where a card sits in the queue, using only what studyOrder looks at. */
 export function reviewReason(card: StudyCard, today: string): string {
-  if (card.mark === "RED") return "This topic is marked as weak, so it is being revisited sooner.";
-  if (card.last === "MISSED") return "You missed this recently. Recalling it again helps repair that gap.";
-  if (card.last === "PARTLY") return "Your last answer was incomplete, so this card returns sooner.";
-  if ((card.learning?.difficulty ?? 0) >= 7) return "This has been a difficult card, so it receives extra review priority.";
-  const daysLate = Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${card.due}T00:00:00Z`)) / 86_400_000));
-  if (daysLate > 0) return `This review is ${daysLate} day${daysLate === 1 ? "" : "s"} overdue.`;
-  return "This card is due for spaced recall to strengthen long-term memory.";
+  if (card.learning?.lastReviewed === today && card.last && !recalled(card.last)) {
+    return "You didn’t fully get this earlier today. A card you retry goes to the end of the round.";
+  }
+  const topic = ["Red topic", "Yellow topic", "Not a red or yellow topic"][topicRank(card)];
+  const answer = card.last
+    ? { MISSED: "you missed it last time", PARTLY: "you got it partly last time", GOT: "you got it last time" }[card.last]
+    : "not answered yet";
+  const late = daysBetween(card.due, today);
+  const due = late > 0 ? `${late} day${late === 1 ? "" : "s"} overdue` : late === 0 ? "due today" : "not due yet";
+  return `${topic} · ${answer} · ${due}. Order: topic colour, then last answer, then longest overdue.`;
 }
 
 /** Keeps only complete cards from what the AI sent, without repeats. */

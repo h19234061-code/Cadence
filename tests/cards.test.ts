@@ -7,9 +7,10 @@ const card: StudyCard = { id: "a", course_id: "c", question: "q", answer: "a", i
 describe("study cards", () => {
   it("spaces out known cards and brings back missed ones", () => {
     const got = reviewCard(card, "GOT", "2026-12-31");
-    expect(got.due).toBe("2027-01-02");
-    expect(reviewCard(got, "GOT", "2027-01-02").interval_days).toBe(5);
-    expect(reviewCard(got, "MISSED", "2027-01-02").due).toBe("2027-01-03");
+    // FSRS-6 defaults: 3 days after a first success, then 14.
+    expect(got.due).toBe("2027-01-03");
+    expect(reviewCard(got, "GOT", "2027-01-03").interval_days).toBe(14);
+    expect(reviewCard(got, "MISSED", "2027-01-03").due).toBe("2027-01-04");
   });
 
   it("asks weak cards first and leaves out ones not due", () => {
@@ -40,6 +41,22 @@ describe("studying ahead", () => {
     expect(reviewCard(missed, "GOT", "2027-01-01")).toMatchObject({ due: "2027-01-02", last: "MISSED" });
   });
 });
+  it("does not create review history when a never-reviewed card is answered early", () => {
+  const futureCard: StudyCard = {
+    ...card,
+    due: "2027-01-05",
+    interval_days: 0,
+    last: null,
+  };
+
+  const early = reviewCard(futureCard, "GOT", "2027-01-01");
+
+  expect(early).toEqual(futureCard);
+
+  const actualReview = reviewCard(early, "GOT", "2027-01-05");
+  expect(actualReview.learning?.lastReviewed).toBe("2027-01-05");
+  expect(actualReview.learning?.lastGrade).toBe("GOT");
+});
 
 describe("checked cards", () => {
   it("accepts only a source line that is in the file", () => {
@@ -60,13 +77,14 @@ describe("checked cards", () => {
 describe("adaptive review history", () => {
   it("grows intervals after successful recall and records difficulty", () => {
     const first = reviewCard(card, "GOT", "2026-12-31");
-    expect(first.learning).toMatchObject({ successfulReviews: 1, lastGrade: "GOT", lastReviewed: "2026-12-31" });
-    expect(first.interval_days).toBe(2);
+    expect(first.learning).toMatchObject({ reps: 1, lapses: 0, lastGrade: "GOT", lastReviewed: "2026-12-31" });
+    expect(first.interval_days).toBe(3);
 
-    const second = reviewCard(first, "GOT", "2027-01-02");
-    expect(second.interval_days).toBe(5);
-    expect(second.learning?.successfulReviews).toBe(2);
-    expect(second.learning?.difficulty).toBeLessThan(first.learning!.difficulty);
+    const second = reviewCard(first, "GOT", "2027-01-03");
+    expect(second.interval_days).toBe(14);
+    expect(second.learning?.reps).toBe(2);
+    expect(second.learning!.stability).toBeGreaterThan(first.learning!.stability);
+    expect(second.learning!.difficulty).toBeLessThanOrEqual(first.learning!.difficulty);
   });
 
   it("makes repeated failures harder and brings them back tomorrow", () => {
@@ -74,9 +92,10 @@ describe("adaptive review history", () => {
     const second = reviewCard(first, "MISSED", "2027-01-01");
     expect(first.due).toBe("2027-01-01");
     expect(second.due).toBe("2027-01-02");
-    expect(second.learning?.lapses).toBe(2);
+    // A first-ever failure is not a lapse in FSRS: nothing had been learned yet.
+    expect(second.learning?.lapses).toBe(1);
     expect(second.learning?.difficulty).toBeGreaterThan(first.learning!.difficulty);
-    expect(second.learning?.successfulReviews).toBe(0);
+    expect(second.learning!.stability).toBeLessThanOrEqual(first.learning!.stability);
   });
 
   it("does not reward same-day repetition with a longer interval", () => {
@@ -90,8 +109,8 @@ describe("adaptive review history", () => {
 
 describe("review explanations", () => {
   it("explains weak and missed cards before the learner answers", () => {
-    expect(reviewReason({ ...card, mark: "RED" }, "2026-12-31")).toContain("marked as weak");
-    expect(reviewReason({ ...card, last: "MISSED" }, "2026-12-31")).toContain("missed recently");
-    expect(reviewReason({ ...card, last: "PARTLY" }, "2026-12-31")).toContain("incomplete");
+    expect(reviewReason({ ...card, mark: "RED" }, "2026-12-31")).toContain("Red topic");
+    expect(reviewReason({ ...card, last: "MISSED" }, "2026-12-31")).toContain("you missed it last time");
+    expect(reviewReason({ ...card, last: "PARTLY" }, "2026-12-31")).toContain("partly last time");
   });
 });

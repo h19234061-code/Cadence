@@ -10,7 +10,7 @@ import { fetchMaterials, loadMaterialFile, type MaterialRecord } from "@/lib/mat
 import { addCards, deleteCard, fetchCards, saveCard } from "@/lib/cardStore";
 import { readKind } from "@/lib/studyStyle";
 import { hasSource } from "@/lib/makeCards";
-import { cleanCards, dueCards, reviewCard, reviewReason, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
+import { cleanCards, dueCards, reviewCard, reviewReason, studyOrder, type CardContent, type CardGrade, type StudyCard } from "@/lib/cards";
 import { upcomingTests } from "@/lib/testPlan";
 import TestPlan from "@/app/study/TestPlan";
 import { aiFetch } from "@/lib/apiClient";
@@ -172,8 +172,8 @@ export default function StudyPage() {
     const next = reviewCard(card, value, today, test?.course_id === card.course_id ? test.due_date : undefined);
     setMessage("");
     setCards((list) => list.map((c) => (c.id === next.id ? next : c)));
-    // A missed card comes round again before the session ends.
-    setQueue(([, ...rest]) => (value === "MISSED" ? [...rest, next] : rest));
+    // A card you missed, or only partly got, comes round again before the session ends.
+    setQueue(([, ...rest]) => (value !== "GOT" ? [...rest, next] : rest));
     clearAnswer();
     saveCard(user.uid, next).catch(() => setMessage("A mark couldn't be saved. Check your connection."));
   };
@@ -318,7 +318,7 @@ export default function StudyPage() {
             {due.length ? `Quick review (${due.length} due cards)` : cards.length ? "Nothing due today" : "Make some cards first"}
           </button>
           {cards.some((c) => c.mistake) && (
-            <button className={`${BUTTON} w-full`} disabled={busy} onClick={() => { clearAnswer(); setQueue(cards.filter((c) => c.mistake)); }}>
+            <button className={`${BUTTON} w-full`} disabled={busy} onClick={() => { clearAnswer(); setQueue(cards.filter((c) => c.mistake).sort(studyOrder)); }}>
               Mistake list ({cards.filter((c) => c.mistake).length}): right on 2 separate days clears one
             </button>
           )}
